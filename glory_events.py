@@ -261,6 +261,7 @@ def fetch_event(event_id, ttl=600):
                     # Tournament slots without fighters yet point both corners at one placeholder
                     'tbd': (not a_id or not b_id or a_id == b_id),
                     'weight_class': weight,
+                    'type_slug': type_slug,
                     'type_label': type_label,
                     'label': ' · '.join(x for x in (weight, type_label) if x),
                     'is_title': 'title' in type_slug or type_slug == 'final',

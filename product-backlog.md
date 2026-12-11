@@ -289,6 +289,10 @@ Implementation: `body.theme-olympics`, `body.theme-glory` CSS classes with CSS v
 ### Season table ✅ DONE (December 2026)
 - `/pool/<id>/season`: totals, wins and best night across all pools of the same group, with the Bookies as a rival
 
+### Grand Prix: next round in one tap ✅ DONE (December 2026)
+- When both feeding fights have a result, the pool creator sees 'Semi-final 1 is set: X vs Y' and adds it with one tap
+- Pages no longer auto-refresh within 4 seconds of a touch
+
 ### Next up
 - Grand Prix bracket view
 

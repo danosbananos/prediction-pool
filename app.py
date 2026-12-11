@@ -1728,6 +1728,104 @@ def _link_pool_to_event(pool, event):
         pool.description = ' · '.join(x for x in (event.get('date_label'), place) if x)
 
 
+def _order_by_card(pool, event):
+    """Keep the pool in the order of the night, also when fights are added later."""
+    card_pos = {f['glory_fight_id']: i for i, f in enumerate(event['fights'])}
+    ordered = sorted(Match.query.filter_by(pool_id=pool.id).all(),
+                     key=lambda m: (0, card_pos[m.glory_fight_id]) if m.glory_fight_id in card_pos else (1, m.order or 0))
+    for i, m in enumerate(ordered):
+        m.order = i
+
+
+def _bracket_feeders(slug):
+    """Which fights decide who is in this tournament slot."""
+    import re as _re
+    if slug == 'final':
+        return ['semifinal-1', 'semifinal-2']
+    m = _re.match(r'semifinal-(\d+)$', slug or '')
+    if m:
+        k = int(m.group(1))
+        return [f'quarterfinal-{2 * k - 1}', f'quarterfinal-{2 * k}']
+    return None
+
+
+def bracket_ready(pool):
+    """Tournament fights whose two fighters are now known from results in this pool.
+
+    -> [(slot fight from the card, winner match A, winner match B)]"""
+    if not pool.glory_event_id or pool.status != 'locked':
+        return [], None
+    event = glory_events.fetch_event(pool.glory_event_id, ttl=300)
+    if not event:
+        return [], None
+    by_slug = {f['type_slug']: f for f in event['fights'] if f.get('type_slug')}
+    in_pool = {m.glory_fight_id: m for m in pool.matches if m.glory_fight_id}
+    ready = []
+    for slug, slot in by_slug.items():
+        feeders = _bracket_feeders(slug)
+        if not feeders or not slot['glory_fight_id'] or slot['glory_fight_id'] in in_pool:
+            continue
+        sources = [in_pool.get(by_slug[f]['glory_fight_id']) if f in by_slug else None for f in feeders]
+        if all(m is not None and m.result in ('a', 'b') for m in sources):
+            ready.append((slot, sources[0], sources[1]))
+    return ready, event
+
+
+def _winner_name(match):
+    return match.participant_a if match.result == 'a' else match.participant_b
+
+
+@app.route('/pool/<pool_id>/bracket.json')
+def bracket_json(pool_id):
+    pool = get_pool_or_404(pool_id)
+    out = []
+    if is_pool_manager(pool, current_participant(pool_id)):
+        try:
+            ready, _ = bracket_ready(pool)
+            out = [{'slot': slot['glory_fight_id'], 'label': slot['type_label'],
+                    'a': _winner_name(ma), 'b': _winner_name(mb)} for slot, ma, mb in ready]
+        except Exception:
+            logger.exception('Bracket check failed for pool %s', pool_id)
+    resp = jsonify({'ready': out})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.route('/pool/<pool_id>/bracket/add', methods=['POST'])
+def bracket_add(pool_id):
+    """Add a semi-final or final with the winners of the fights that feed it."""
+    pool = get_pool_or_404(pool_id)
+    denied = _manager_required(pool)
+    if denied:
+        return denied
+    try:
+        slot_id = int(request.form.get('slot') or 0)
+    except ValueError:
+        slot_id = 0
+    ready, event = bracket_ready(pool)
+    found = next((r for r in ready if r[0]['glory_fight_id'] == slot_id), None)
+    if not found:
+        flash('That fight is not ready to add yet.', 'error')
+        return redirect(url_for('pool_view', pool_id=pool_id))
+    slot, ma, mb = found
+    match = Match(pool_id=pool.id, participant_a=_winner_name(ma), participant_b=_winner_name(mb),
+                  multiplier=2 if slot.get('is_title') else 1, order=len(pool.matches),
+                  glory_fight_id=slot_id, card_label=slot['label'] or None, data_fetched=True, late=True)
+    for side, src in (('a', ma), ('b', mb)):
+        w = src.result
+        for field in ('image', 'record', 'nationality', 'flag'):
+            setattr(match, f'fighter_{side}_{field}', getattr(src, f'fighter_{w}_{field}'))
+        setattr(match, f'fighter_{side}_id', getattr(src, f'fighter_{w}_id'))
+    db.session.add(match)
+    db.session.flush()
+    _order_by_card(pool, event)
+    db.session.commit()
+    notify_pool(pool, f'New fight: {match.participant_a} vs {match.participant_b}',
+                f"{slot['type_label']}. Pick now, picks close at the walkout.", anchor=f'#fight-{match.id}')
+    flash(f'Added: {match.participant_a} vs {match.participant_b}. Picks are open until the walkout.', 'success')
+    return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
+
+
 @app.route('/pool/<pool_id>/import', methods=['GET', 'POST'])
 def import_card(pool_id):
     pool = get_pool_or_404(pool_id)
@@ -1804,12 +1902,7 @@ def import_card(pool_id):
 
     _link_pool_to_event(pool, event)
     db.session.flush()
-    # Keep the pool in the order of the night, also when fights are added later
-    card_pos = {f['glory_fight_id']: i for i, f in enumerate(event['fights'])}
-    ordered = sorted(Match.query.filter_by(pool_id=pool.id).all(),
-                     key=lambda m: (0, card_pos[m.glory_fight_id]) if m.glory_fight_id in card_pos else (1, m.order or 0))
-    for i, m in enumerate(ordered):
-        m.order = i
+    _order_by_card(pool, event)
     db.session.commit()
     if added and pool.status == 'locked':
         notify_pool(pool, f'{added} new fight{"s" if added != 1 else ""} to pick',
