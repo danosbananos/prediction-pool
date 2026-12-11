@@ -32,6 +32,7 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Late fights:** a match added while the pool is locked gets `Match.late`; its picks stay open (`Match.picks_open`) until its walkout or result. Used for Grand Prix semi-finals and finals. No boost changes after lock.
 - **Link previews:** Open Graph tags in `base.html` (`og` block, overridden per pool) with `static/og.jpg`.
 - **Push alerts:** Web Push via `pywebpush` (the one non-stdlib HTTP dependency). VAPID keys are generated once and stored in `AppSetting`; browsers subscribe per participant (`PushSubscription`), service worker at `/sw.js`. `notify_pool()` sends in a background thread on lock, walkout, result, late fights and finish, and never blocks or breaks a request. iPhones only get alerts when the app is added to the Home Screen.
+- **Performance:** gunicorn runs `--preload --workers 2 --threads 8` (Procfile, nixpacks.toml and railway.json) so one slow request never blocks the rest. `get_pool_or_404()` eager-loads fights, players and picks (about 5 queries per page). Sessions use `expire_on_commit=False`. Every response has a `Server-Timing` header (total ms, DB ms, query count) and requests over 400 ms are logged as `SLOW`.
 - **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
 
 ## File Structure

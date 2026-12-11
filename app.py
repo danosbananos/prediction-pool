@@ -9,7 +9,7 @@ from functools import wraps
 
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    flash, session, abort, jsonify, Response
+    flash, session, abort, jsonify, Response, g, has_request_context
 )
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -45,11 +45,50 @@ if database_url.startswith('postgresql://'):
     database_url = database_url.replace('postgresql://', 'postgresql+psycopg2://', 1)
 app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+if database_url.startswith('postgresql'):
+    # Check connections before use and refresh them regularly, so a connection the
+    # database or proxy dropped never makes a request hang.
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True, 'pool_recycle': 280,
+                                               'pool_size': 5, 'max_overflow': 10}
 # Keep people signed in on their phone for a year (cookie survives browser restarts)
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=365)
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
-db = SQLAlchemy(app)
+db = SQLAlchemy(app, session_options={'expire_on_commit': False})
+
+
+# ---- Request timing: visible in the browser (Server-Timing header) and in the logs ----
+import time as _time
+from sqlalchemy import event as _sa_event
+from sqlalchemy.engine import Engine as _Engine
+
+
+@_sa_event.listens_for(_Engine, 'before_cursor_execute')
+def _query_start(conn, cursor, statement, parameters, context, executemany):
+    context._pp_start = _time.perf_counter()
+
+
+@_sa_event.listens_for(_Engine, 'after_cursor_execute')
+def _query_end(conn, cursor, statement, parameters, context, executemany):
+    if has_request_context():
+        g.db_ms = getattr(g, 'db_ms', 0.0) + 1000 * (_time.perf_counter() - context._pp_start)
+        g.db_n = getattr(g, 'db_n', 0) + 1
+
+
+@app.before_request
+def _timing_start():
+    g.t0 = _time.perf_counter()
+
+
+@app.after_request
+def _timing_end(resp):
+    total = 1000 * (_time.perf_counter() - getattr(g, 't0', _time.perf_counter()))
+    db_ms, db_n = getattr(g, 'db_ms', 0.0), getattr(g, 'db_n', 0)
+    resp.headers['Server-Timing'] = f'app;dur={total:.0f}, db;dur={db_ms:.0f};desc="{db_n} queries"'
+    if total > 400:
+        logger.warning('SLOW %s %s: %.0f ms total, %.0f ms in %d queries',
+                       request.method, request.path, total, db_ms, db_n)
+    return resp
 
 
 @app.context_processor
@@ -406,7 +445,13 @@ def _ordinal(n):
 
 
 def get_pool_or_404(pool_id):
-    pool = db.session.get(Pool, pool_id)
+    # Load the pool with its fights, players and picks in a handful of queries
+    # instead of one query per fight and per player.
+    from sqlalchemy.orm import selectinload
+    pool = db.session.get(Pool, pool_id, options=[
+        selectinload(Pool.matches).selectinload(Match.predictions),
+        selectinload(Pool.participants).selectinload(Participant.predictions),
+    ])
     if not pool:
         abort(404)
     return pool
@@ -2308,6 +2353,10 @@ with app.app_context():
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')
+
+    # The server imports this module once and then forks workers (gunicorn --preload):
+    # let every worker open its own database connections.
+    db.engine.dispose()
 
 
 if __name__ == '__main__':
