@@ -1659,6 +1659,63 @@
         .admin-actions-split { justify-content: space-between; margin-top: 0.9rem; }
         .manage-more { margin-top: 1.2rem; }
         .manage-link { display: block; margin: 1rem 0 0; padding: 0.6rem 0; min-height: 44px; color: var(--text-muted); font-family: var(--font-condensed); font-weight: 700; font-size: 0.78rem; letter-spacing: 0.1em; text-transform: uppercase; }
+        /* ---- Compact card while picking, slim rows + one Now card while live ---- */
+        .fight.compact { margin-bottom: 0.6rem; }
+        .fight.compact .fight-top { min-height: 28px; padding: 0.35rem 0.8rem 0.3rem; }
+        .fight.compact .corners { min-height: 108px; }
+        .fight.compact .corner { padding: 0.5rem 0.8rem 0.55rem; gap: 0.05rem; }
+        .fight.compact .corner-a { padding-right: 1.4rem; }
+        .fight.compact .corner-b { padding-left: 1.4rem; }
+        .fight.compact .corner-name { font-size: clamp(1.05rem, 5vw, 1.45rem); }
+        .fight.compact .corner-odds { font-size: 1.1rem; }
+        .fight.compact .stamp { top: 0.45rem; font-size: 0.72rem; border-width: 2px; }
+        .fight.compact .vs { font-size: 0.85rem; }
+        .fight.compact:not(:has(.corner.picked)) .fight-foot { display: none; }
+        .fight.compact:not(.is-open) .method-pick { display: none; }
+        .fight.compact .fight-foot { padding: 0.4rem 0.8rem; gap: 0.5rem; }
+        .fight.compact .method-pick { padding-top: 0.55rem; }
+        .fight.compact .boost-btn { min-height: 40px; padding: 0 0.75rem; }
+        .how-btn { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 40px; padding: 0 0.75rem; border-radius: 22px; cursor: pointer; margin-right: auto;
+            background: transparent; border: 1px solid var(--border-light); color: var(--text-muted);
+            font-family: var(--font-condensed); font-weight: 700; font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+        .how-btn::after { content: ''; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform 0.2s; }
+        .how-btn[aria-expanded=true] { color: var(--text); border-color: var(--text-muted); }
+        .how-btn[aria-expanded=true]::after { transform: translateY(1px) rotate(225deg); }
+        .fight-list.live { display: flex; flex-direction: column; }
+        .fight-list.live .list-head-now { order: -40; color: var(--lime); }
+        .fight-list.live .fight.is-next { order: -30; }
+        .fight-list.live .list-head-done { order: -20; }
+        .fight-list.live .fight.has-result { order: -19; }
+        .fight-list.live .list-head-later { order: -10; }
+        .fight.slim { margin-bottom: 0.6rem; }
+        .fight.slim .fight-top { min-height: 28px; padding: 0.35rem 0.8rem 0.3rem; }
+        .fight.slim .corners { min-height: 84px; }
+        .fight.slim .corner { padding: 0.45rem 0.8rem 0.5rem; }
+        .fight.slim .corner-a { padding-right: 1.4rem; }
+        .fight.slim .corner-b { padding-left: 1.4rem; }
+        .fight.slim .corner-name { font-size: clamp(1rem, 4.6vw, 1.3rem); }
+        .fight.slim .corner-meta { display: none; }
+        .fight.slim .corner-odds { font-size: 1rem; }
+        .fight.slim .stamp { top: 0.4rem; font-size: 0.7rem; border-width: 2px; }
+        .fight.slim .vs { font-size: 0.8rem; }
+        .now-entry { border-top: 1px solid var(--border); }
+        .now-step { padding: 0.7rem 0.8rem 0.1rem; }
+        .autolock { flex-basis: 100%; border-top: 1px solid var(--border); margin-top: 0.6rem; padding-top: 0.7rem; display: flex; flex-direction: column; gap: 0.6rem; }
+        .autolock-row { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin: 0; cursor: pointer; }
+        .autolock-row span { display: flex; flex-direction: column; gap: 0.1rem; }
+        .autolock-row small { color: var(--text-muted); font-size: 0.8rem; font-weight: 400; }
+        .autolock-time { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; }
+        .autolock-time input { margin: 0; min-height: 44px; max-width: 16rem; padding: 0 0.8rem; background: var(--bg-surface); color: var(--text); border: 1px solid var(--border-light); border-radius: 8px; font: inherit; font-family: var(--font-body); color-scheme: dark; }
+        .autolock-row span { text-transform: none; letter-spacing: 0; font-family: var(--font-body); font-size: 0.95rem; color: var(--text); }
+        input.switch { appearance: none; -webkit-appearance: none; flex: none; width: 48px; height: 28px; border-radius: 999px; background: var(--bg-surface); border: 1px solid var(--border-light); position: relative; cursor: pointer; margin: 0; padding: 0; transition: background 0.2s; }
+        input.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text-muted); transition: transform 0.2s, background 0.2s; }
+        input.switch:checked { background: var(--lime); border-color: var(--lime); }
+        input.switch:checked::after { transform: translateX(20px); background: #07070A; }
+        input.switch:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+        .pool-info input { margin-bottom: 0.3rem; }
+        .pool-info-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin-top: 0.8rem; }
+        .pool-info-foot form { margin: 0; }
+        @media (prefers-reduced-motion: reduce) { .how-btn::after, input.switch, input.switch::after { transition: none; } }
         .late-note { color: var(--text-muted); font-size: 0.8rem; flex: 1; }
         .suggestion { display: flex; align-items: center; gap: 0.7rem; padding: 0.65rem 0.8rem; border-top: 1px solid var(--border); background: rgba(198, 255, 61, 0.07); }
         .suggestion[hidden] { display: none; }

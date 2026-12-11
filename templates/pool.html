@@ -48,7 +48,7 @@
 <div class="event-strip">
     {% if pool.status == 'open' %}
         <span class="chip chip-open">Picks open</span>
-        <span class="event-strip-text">{{ pool.matches|length }} fight{{ '' if pool.matches|length == 1 else 's' }} · picks stay hidden</span>
+        <span class="event-strip-text"{% if pool.lock_time_iso %} id="lock-countdown" data-lock-at="{{ pool.lock_time_iso }}"{% endif %}>{{ pool.matches|length }} fight{{ '' if pool.matches|length == 1 else 's' }} · picks stay hidden</span>
     {% elif pool.status == 'locked' %}
         <span class="chip chip-live"><span class="live-dot"></span>Live</span>
         <span class="event-strip-text">{{ results_done }} of {{ pool.matches|length }} fights done</span>
@@ -178,15 +178,20 @@
 {% endif %}
 {% endset %}
 {% if pool.matches %}
-<div class="section-title">Fight card</div>
+{% set live = pool.status == 'locked' %}
+{% if not (live and next_match) %}<div class="section-title">Fight card</div>{% endif %}
 {{ howto }}
 
+<div class="fight-list{% if live %} live{% endif %}">
+{% if live and next_match %}<div class="section-title list-head list-head-now">Now</div>{% endif %}
+{% if live and results_done %}<div class="section-title list-head list-head-done">Done</div>{% endif %}
+{% if live and (pool.matches|length - results_done - (1 if next_match else 0)) > 0 %}<div class="section-title list-head list-head-later">Still to come</div>{% endif %}
 {% for match in pool.matches %}
 {% set my_pred = my_preds.get(match.id) %}
 {% set interactive = me and match.picks_open %}
 {% set late_open = pool.status == 'locked' and match.picks_open %}
 {% set is_next = pool.status == 'locked' and next_match and next_match.id == match.id %}
-<article class="fight{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
+<article class="fight{% if pool.status == 'open' %} compact{% endif %}{% if live and not is_next %} slim{% endif %}{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
          id="fight-{{ match.id }}" data-match="{{ match.id }}" data-result="{{ match.result or '' }}" data-revealed="{{ '1' if match.picks_visible else '0' }}"
          data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}" data-result-text="{{ match.result_text }}"
          data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
@@ -228,8 +233,9 @@
         {% if late_open %}<span class="late-note">Added tonight. Pick now, picks close at the walkout.</span>{% else %}
         <button type="button" class="boost-btn{% if my_pred and my_pred.boost %} on{% endif %}" aria-pressed="{{ 'true' if my_pred and my_pred.boost else 'false' }}">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
-            <span class="boost-label">{% if my_pred and my_pred.boost %}Lock of the Night ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
+            <span class="boost-label">{% if my_pred and my_pred.boost %}Lock ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
         </button>{% endif %}
+        {% if pool.status == 'open' %}<button type="button" class="how-btn" aria-expanded="false"><span class="how-label">{% if my_pred and my_pred.method_text %}{{ my_pred.method_text }}{% else %}How? +{{ method_bonus }}{% endif %}</span></button>{% endif %}
         <span class="potential"><span class="potential-num">{% if my_pred %}+{{ '%.1f'|format(my_pred.max_points()) }}{% endif %}</span><small>{% if my_pred %} max pts{% else %}Tap a fighter{% endif %}</small></span>
     </footer>
     {% endif %}
@@ -288,8 +294,10 @@
             <button type="submit" class="btn-confirm">Confirm</button>
         </form>
         {% endif %}
-        <details class="result-entry">
+        {% if is_next %}<div class="result-entry now-entry"><div class="now-step kicker muted">{% if match.picks_visible %}Who won?{% else %}Then: who won?{% endif %}</div>
+        {% else %}<details class="result-entry">
             <summary>{% if match.result %}Edit result{% elif is_next or match.picks_visible %}Enter result{% else %}Walkout or result{% endif %}</summary>
+        {% endif %}
             {% if not match.picks_visible and not is_next %}
             <form method="post" action="{{ url_for('reveal_match', pool_id=pool.id, match_id=match.id) }}" class="result-walkout">
                 <button type="submit" class="btn-walkout">Walkout: unlock picks</button>
@@ -326,11 +334,12 @@
                 <button type="submit" class="btn-result">Clear result</button>
             </form>
             {% endif %}
-        </details>
+        {% if is_next %}</div>{% else %}</details>{% endif %}
         {% endif %}
     {% endif %}
 </article>
 {% endfor %}
+</div>
 
 {% if me and pool.status == 'open' %}
 <p class="autosave-note" id="autosave-note">Picks save automatically. Nobody sees them until each fight walks out.</p>
@@ -369,7 +378,16 @@
             <form method="post" action="{{ url_for('lock_pool', pool_id=pool.id) }}">
                 <button type="submit" class="btn btn-primary btn-sm" onclick="return confirm('Lock the pool? Nobody can change picks after this.')">Lock Pool</button>
             </form>
-            <div class="hint">Lock when the event starts. Picks then unlock fight by fight.</div>
+            <div class="hint">Picks unlock fight by fight once the pool is locked.</div>
+            <div class="autolock" id="autolock" data-at="{{ pool.planned_lock_iso }}">
+                <label class="autolock-row">
+                    <span><strong>Lock by itself at the first bell</strong><small id="autolock-when">{% if not pool.planned_lock_iso %}Set a time and the pool locks itself.{% endif %}</small></span>
+                    <input type="checkbox" id="autolock-on" class="switch" {% if pool.lock_time_iso %}checked{% endif %}>
+                </label>
+                <label class="autolock-time"><span class="kicker muted">Lock time (your time)</span>
+                    <input type="datetime-local" id="autolock-at"></label>
+                <span class="quick-saved" id="autolock-saved" aria-live="polite"></span>
+            </div>
         {% elif pool.status == 'locked' %}
             <form method="post" action="{{ url_for('reopen_pool', pool_id=pool.id) }}">
                 <button type="submit" class="btn btn-outline btn-sm" onclick="return confirm('Reopen the pool so picks can be changed?')">Reopen for Picks</button>
@@ -548,7 +566,19 @@
 </div>
 </details>
 
-<a class="manage-link" href="{{ url_for('pool_settings', pool_id=pool.id) }}">Pool name, description and delete &rarr;</a>
+<div class="section-title">This pool</div>
+<div class="card pool-info" id="pool-info">
+    <label for="pool-info-name">Name</label>
+    <input type="text" id="pool-info-name" data-field="name" value="{{ pool.name }}" maxlength="200" autocomplete="off">
+    <label for="pool-info-desc">Note for your friends <small class="muted">(optional)</small></label>
+    <input type="text" id="pool-info-desc" data-field="description" value="{{ pool.description or '' }}" maxlength="500" autocomplete="off" placeholder="e.g. Loser buys the first round">
+    <div class="pool-info-foot">
+        <span class="quick-saved" id="pool-info-saved" aria-live="polite">Saves as you type</span>
+        <form method="post" action="{{ url_for('delete_pool', pool_id=pool.id) }}">
+            <button type="submit" class="btn btn-danger btn-sm" onclick="return confirm('Delete this pool and all picks? This cannot be undone.')">Delete pool</button>
+        </form>
+    </div>
+</div>
 {% endif %}{# is_manager #}
 
 </div>{# end tab-pool #}
@@ -566,6 +596,77 @@ function switchTab(tabId) {
     document.getElementById(tabId).classList.add('active');
     history.replaceState(null, '', '#' + tabId);
 }
+
+// ---- Lock countdown (everyone) ----
+(function() {
+    var el = document.getElementById('lock-countdown');
+    if (!el) return;
+    var at = new Date(el.dataset.lockAt).getTime();
+    function tick() {
+        var left = at - Date.now();
+        if (left <= 0) { el.textContent = 'Locking now'; if (typeof checkState === 'function') checkState(); return; }
+        var m = Math.ceil(left / 60000), txt;
+        if (m >= 2880) txt = Math.floor(m / 1440) + ' days';
+        else if (m >= 60) txt = Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+        else txt = m + ' min';
+        el.textContent = 'Picks lock in ' + txt;
+    }
+    tick(); setInterval(tick, 20000);
+})();
+
+// ---- Manage: automatic lock + pool name, saved as you change them ----
+(function() {
+    function post(url, body) {
+        return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function(r) { return r.json().then(function(j) { if (!r.ok || !j.ok) throw new Error(j.error || 'Could not save.'); return j; }); });
+    }
+    function note(el, text, cls) { el.textContent = text; el.className = 'quick-saved' + (cls ? ' ' + cls : ''); }
+    var box = document.getElementById('autolock');
+    if (box) {
+        var on = document.getElementById('autolock-on'), at = document.getElementById('autolock-at'),
+            when = document.getElementById('autolock-when'), saved = document.getElementById('autolock-saved');
+        var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+        var show = function(iso) {
+            if (!iso) return;
+            var d = new Date(iso);
+            at.value = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+            when.textContent = d.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. Everyone sees the countdown.';
+        };
+        show(box.dataset.at);
+        var send = function(body) {
+            note(saved, 'Saving…');
+            post('/pool/' + POOL_ID + '/autolock', body).then(function(j) {
+                on.checked = j.on; show(j.at); note(saved, 'Saved', 'ok');
+            }).catch(function(err) { on.checked = false; note(saved, 'Not saved', 'bad'); toast(err.message, 'error'); });
+        };
+        on.addEventListener('change', function() {
+            if (on.checked && !at.value) { on.checked = false; toast('Set a time first.', 'info'); at.focus(); return; }
+            send({ on: on.checked });
+        });
+        at.addEventListener('change', function() {
+            if (!at.value) return;
+            send({ at: new Date(at.value).toISOString(), on: true });
+        });
+    }
+    var info = document.getElementById('pool-info');
+    if (info) {
+        var infoSaved = document.getElementById('pool-info-saved');
+        info.querySelectorAll('input[data-field]').forEach(function(input) {
+            var last = input.value, timer;
+            var save = function() {
+                if (input.value === last) return;
+                var body = {}; body[input.dataset.field] = input.value;
+                note(infoSaved, 'Saving…');
+                post('/pool/' + POOL_ID + '/edit', body).then(function(j) {
+                    last = input.value; note(infoSaved, 'Saved', 'ok');
+                    if (input.dataset.field === 'name') { var h = document.querySelector('header h1, .page-title, h1'); if (h) h.textContent = j.name; document.title = j.name; }
+                }).catch(function(err) { note(infoSaved, 'Not saved', 'bad'); toast(err.message, 'error'); });
+            };
+            input.addEventListener('input', function() { clearTimeout(timer); timer = setTimeout(save, 700); });
+            input.addEventListener('change', function() { clearTimeout(timer); save(); });
+        });
+    }
+})();
 
 // ---- Manage: odds and multiplier autosave ----
 document.querySelectorAll('.quick-row').forEach(function(row) {
@@ -653,6 +754,7 @@ function sharePool() {
 // --- Picks: tap a corner, autosave -------------------------------------
 var POOL_ID = '{{ pool.id }}';
 var BOOST_FACTOR = {{ boost_factor }};
+var METHOD_BONUS = {{ method_bonus }};
 
 function postPick(payload) {
     return fetch('/pool/' + POOL_ID + '/pick', {
@@ -680,7 +782,8 @@ function applyStats(j) {
         if (btn) {
             btn.classList.toggle('on', on);
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-            btn.querySelector('.boost-label').textContent = on ? 'Lock of the Night ×' + BOOST_FACTOR : 'Boost';
+            btn.querySelector('.boost-label').textContent = on ? 'Lock ×' + BOOST_FACTOR : 'Boost';
+            btn.setAttribute('aria-label', on ? 'Lock of the Night, doubles this pick' : 'Make this your Lock of the Night');
         }
         var pot = f.querySelector('.potential');
         if (pot && j.potential && j.potential[id] !== undefined) {
@@ -712,6 +815,7 @@ document.querySelectorAll('.fight').forEach(function(fight) {
             btn.setAttribute('aria-pressed', 'true');
             if (navigator.vibrate) navigator.vibrate(25);
             if (mp) mp.classList.remove('is-hidden');
+            openHow(true);
             postPick({ match_id: matchId, pick: pick }).then(applyStats).catch(function(err) {
                 corners.forEach(function(c) { c.classList.remove('picked', 'slam'); });
                 if (before) before.classList.add('picked');
@@ -720,6 +824,16 @@ document.querySelectorAll('.fight').forEach(function(fight) {
         });
     });
     var mp = fight.querySelector('.method-pick');
+    var howBtn = fight.querySelector('.how-btn');
+    function openHow(open) {
+        if (!howBtn) return;
+        if (open) document.querySelectorAll('.fight.is-open').forEach(function(f) {
+            if (f !== fight) { f.classList.remove('is-open'); var b = f.querySelector('.how-btn'); if (b) b.setAttribute('aria-expanded', 'false'); }
+        });
+        fight.classList.toggle('is-open', open);
+        howBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (howBtn) howBtn.addEventListener('click', function() { openHow(!fight.classList.contains('is-open')); });
     if (mp) {
         var renderMethod = function() {
             mp.querySelectorAll('[data-method].opt-chip').forEach(function(c) {
@@ -731,6 +845,9 @@ document.querySelectorAll('.fight').forEach(function(fight) {
                 var on = c.dataset.round === mp.dataset.round;
                 c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false');
             });
+            if (howBtn) howBtn.querySelector('.how-label').textContent = mp.dataset.method === 'ko'
+                ? 'KO/TKO' + (mp.dataset.round ? ' R' + mp.dataset.round : '')
+                : (mp.dataset.method === 'dec' ? 'Decision' : 'How? +' + METHOD_BONUS);
         };
         mp.querySelectorAll('.opt-chip').forEach(function(chip) {
             chip.addEventListener('click', function() {
