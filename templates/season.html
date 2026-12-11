@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block title %}Season — {{ pool.name }}{% endblock %}
+{% block header %}Season table{% endblock %}
+{% block subheader %}{{ events|length }} fight night{{ '' if events|length == 1 else 's' }} with this crew{% endblock %}
+
+{% block content %}
+<a href="{{ url_for('pool_view', pool_id=pool.id) }}" class="season-back">&larr; Back to {{ pool.name }}</a>
+
+{% if not table %}
+<p class="mt-2" style="color: var(--text-muted);">No results yet. The season table fills up after your first fight night.</p>
+{% else %}
+<div class="standings season-standings">
+    {% for t in table %}
+    <div class="standing-row{% if t.key == my_key %} is-me{% endif %}{% if t.is_bookies %} is-bookies{% endif %}{% if t.rank == 1 and t.points > 0 %} is-leader{% endif %}">
+        <span class="standing-rank">{{ t.rank }}</span>
+        <span class="avatar-ring"><span class="avatar{% if t.is_bookies %} avatar-bookies{% endif %}" style="background: {{ t.color }}">{{ t.initial }}</span></span>
+        <span class="standing-name">
+            {{ t.name }}{% if t.key == my_key %} <span class="you">you</span>{% endif %}
+            <small>{% if t.is_bookies %}always picks the favourite{% else %}{{ t.wins }} win{{ '' if t.wins == 1 else 's' }} · {{ t.events }} night{{ '' if t.events == 1 else 's' }} · best {{ '%.1f'|format(t.best) }}{% endif %}</small>
+        </span>
+        <span class="standing-score">{{ '%.1f'|format(t.points) }}</span>
+    </div>
+    {% endfor %}
+</div>
+
+<div class="section-title">Fight nights</div>
+<div class="season-events">
+    {% for e in events|reverse %}
+    <a class="season-event" href="{{ url_for('pool_view', pool_id=e.pool.id) }}">
+        <div class="season-event-head">
+            <span class="season-event-title">{{ e.pool.name }}</span>
+            {% if e.final %}<span class="chip chip-final chip-xs">Final</span>{% else %}<span class="chip chip-live chip-xs"><span class="live-dot"></span>Live</span>{% endif %}
+        </div>
+        {% if e.pool.description %}<div class="season-event-sub">{{ e.pool.description }}</div>{% endif %}
+        <div class="season-event-scores">
+            {% for t in table %}{% if t.key in e.scores %}
+            <span class="season-score{% if t.key in e.winners and not t.is_bookies %} is-winner{% endif %}">{{ t.name }} <strong>{{ '%.1f'|format(e.scores[t.key]) }}</strong></span>
+            {% endif %}{% endfor %}
+        </div>
+    </a>
+    {% endfor %}
+</div>
+<p class="season-note">Counts every pool where at least two of you played under the same name.</p>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .season-back { font-size: 0.85rem; display: inline-block; margin-bottom: 0.9rem; }
+    .season-standings .standing-name { flex-direction: column; }
+    .season-events { display: flex; flex-direction: column; gap: 0.5rem; }
+    .season-event { display: block; padding: 0.8rem 0.9rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; color: var(--text); }
+    .season-event:hover { color: var(--text); border-color: var(--border-light); }
+    .season-event-head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+    .season-event-title { font-family: var(--font-condensed); font-weight: 700; font-size: 1.1rem; }
+    .season-event-sub { color: var(--text-muted); font-size: 0.8rem; }
+    .season-event-scores { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; margin-top: 0.45rem; font-size: 0.85rem; color: var(--text-muted); }
+    .season-score strong { color: var(--text); font-variant-numeric: tabular-nums; }
+    .season-score.is-winner, .season-score.is-winner strong { color: var(--gold); }
+    .season-note { color: var(--text-dim); font-size: 0.78rem; margin-top: 1rem; }
+</style>
+{% endblock %}
