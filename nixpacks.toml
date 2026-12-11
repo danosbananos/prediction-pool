@@ -1,2 +1,2 @@
 [start]
-cmd = "gunicorn app:app"
+cmd = "gunicorn app:app --preload --workers 2 --threads 8 --timeout 60"
