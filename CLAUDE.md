@@ -25,6 +25,10 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Fighter database:** All ~650 Glory fighters are stored locally in the `Fighter` table. Initial bulk load is done via `sync_fighters.py` (run locally against the production DB). Individual fighters are updated from the Glory API when selected for a match. Wikipedia/Wikidata is the fallback for fighters not in the Glory database.
 - **PostgreSQL for production:** Railway's ephemeral containers wiped SQLite on every deploy. Switched to Railway PostgreSQL addon. Migration script (`migrate_to_pg.py`) handles one-time data transfer.
 
+- **Hidden picks + live mode:** `Match.revealed` unlocks everyone's picks per fight ("walkout"); entering a result also reveals. `Prediction.boost` is the Lock of the Night (x2, one per participant per pool). "The Bookies" is a computed ghost player (always the favourite), not a DB row. Open pool pages poll `/pool/<id>/state.json` and reload when the version changes; animations replay from a `sessionStorage` snapshot.
+- **Pool creator:** `Pool.creator_participant_id` (NULL = legacy pool, anyone can manage; 0 = creator not joined yet). Only the creator can lock/reopen/finish/delete. Results: any signed-in participant.
+- **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
+
 ## File Structure
 
 | File | Purpose |

@@ -4,7 +4,7 @@ import csv
 import uuid
 import secrets
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import (
@@ -39,10 +39,21 @@ app.config['SECRET_KEY'] = _get_or_create_secret_key()
 database_url = os.environ.get('DATABASE_URL', 'sqlite:///pool.db')
 if database_url.startswith('postgres://'):
     database_url = database_url.replace('postgres://', 'postgresql://', 1)
+# Newer SQLAlchemy versions default to the psycopg (v3) driver; we ship psycopg2.
+if database_url.startswith('postgresql://'):
+    database_url = database_url.replace('postgresql://', 'postgresql+psycopg2://', 1)
 app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+# Keep people signed in on their phone for a year (cookie survives browser restarts)
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=365)
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
 db = SQLAlchemy(app)
+
+
+@app.before_request
+def _make_session_permanent():
+    session.permanent = True
 
 
 @app.template_filter('country_flag')
@@ -56,12 +67,17 @@ def country_flag_filter(code):
 # Models
 # ---------------------------------------------------------------------------
 
+BOOST_FACTOR = 2  # "Lock of the Night" multiplier
+
 class Pool(db.Model):
     id = db.Column(db.String(12), primary_key=True, default=lambda: uuid.uuid4().hex[:12])
     name = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, default='')
     status = db.Column(db.String(20), default='open')  # open, locked, finished
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Participant who created the pool (set when the creator joins). NULL for
+    # legacy pools, where everyone may manage the pool like before.
+    creator_participant_id = db.Column(db.Integer, nullable=True)
     matches = db.relationship('Match', backref='pool', cascade='all, delete-orphan',
                               order_by='Match.order')
     participants = db.relationship('Participant', backref='pool', cascade='all, delete-orphan')
@@ -100,6 +116,9 @@ class Match(db.Model):
 
     data_fetched = db.Column(db.Boolean, default=False)
 
+    # Picks of other participants stay hidden until the fight "walks out"
+    revealed = db.Column(db.Boolean, default=False)
+
     # Link to Fighter database
     fighter_a_id = db.Column(db.Integer, db.ForeignKey('fighter.id'), nullable=True)
     fighter_b_id = db.Column(db.Integer, db.ForeignKey('fighter.id'), nullable=True)
@@ -114,10 +133,24 @@ class Match(db.Model):
         """Return odds for fighter B, defaulting to 1.0 if not set."""
         return self.odds_b if self.odds_b else 1.0
 
-    def potential_score(self, pick):
+    def potential_score(self, pick, boost=False):
         """Calculate potential score for a given pick."""
         odds = self.effective_odds_a() if pick == 'a' else self.effective_odds_b()
-        return round(odds * self.multiplier, 1)
+        return round(odds * (self.multiplier or 1) * (BOOST_FACTOR if boost else 1), 1)
+
+    @property
+    def favourite(self):
+        """'a' or 'b' for the bookmakers' favourite (lowest odds), or None if unknown."""
+        if self.odds_a and self.odds_b and self.odds_a != self.odds_b:
+            return 'a' if self.odds_a < self.odds_b else 'b'
+        return None
+
+    @property
+    def picks_visible(self):
+        """Whether everyone's picks for this fight may be shown."""
+        if self.pool.status == 'open':
+            return False
+        return bool(self.revealed or self.result or self.pool.status == 'finished')
 
 
 class Participant(db.Model):
@@ -132,16 +165,7 @@ class Participant(db.Model):
         return check_password_hash(self.pin_hash, pin)
 
     def score(self):
-        total = 0.0
-        for pred in self.predictions:
-            if pred.match.result and pred.pick == pred.match.result:
-                odds = 1.0  # default if no odds
-                if pred.pick == 'a' and pred.match.odds_a:
-                    odds = pred.match.odds_a
-                elif pred.pick == 'b' and pred.match.odds_b:
-                    odds = pred.match.odds_b
-                total += odds * pred.match.multiplier
-        return round(total, 1)
+        return round(sum(pred.points() for pred in self.predictions), 1)
 
 
 class Prediction(db.Model):
@@ -149,6 +173,14 @@ class Prediction(db.Model):
     participant_id = db.Column(db.Integer, db.ForeignKey('participant.id'), nullable=False)
     match_id = db.Column(db.Integer, db.ForeignKey('match.id'), nullable=False)
     pick = db.Column(db.String(10), nullable=False)  # 'a' or 'b'
+    boost = db.Column(db.Boolean, default=False)  # "Lock of the Night": doubles this pick
+
+    def points(self):
+        """Points earned by this pick (0 until the fight has a result)."""
+        m = self.match
+        if not m.result or self.pick != m.result:
+            return 0.0
+        return m.potential_score(self.pick, boost=bool(self.boost))
 
     __table_args__ = (
         db.UniqueConstraint('participant_id', 'match_id', name='uq_participant_match'),
@@ -338,6 +370,89 @@ def current_participant(pool_id):
     return None
 
 
+AVATAR_COLORS = ['#E3263A', '#2B6BFF', '#8A4FFF', '#E8862B', '#1FA67A', '#B8336A',
+                 '#0FA3B1', '#C2A21F', '#6D5DFC', '#D9534F']
+BOOKIES_COLOR = '#3A3A44'
+
+
+def is_pool_manager(pool, me):
+    """May this visitor lock / reopen / finish / delete the pool?
+
+    Legacy pools (creator_participant_id is NULL) keep the old behaviour: anyone.
+    New pools: the creator's browser (session flag), the creator's participant,
+    or - if the creator never joined - the first participant who did.
+    """
+    cpid = pool.creator_participant_id
+    if cpid is None:
+        return True
+    if session.get(f'creator_{pool.id}'):
+        return True
+    if me is None:
+        return False
+    if cpid and me.id == cpid:
+        return True
+    if not cpid:
+        first = min((p.id for p in pool.participants), default=None)
+        return first == me.id
+    return False
+
+
+def pool_manager_name(pool):
+    cpid = pool.creator_participant_id
+    if cpid:
+        p = db.session.get(Participant, cpid)
+        if p:
+            return p.display_name
+    return "the pool's creator"
+
+
+def bookies_score(pool):
+    """Score of 'The Bookies': a ghost player who always picks the favourite."""
+    return round(sum(m.potential_score(m.favourite) for m in pool.matches
+                     if m.favourite and m.result == m.favourite), 1)
+
+
+def bookies_max(pool):
+    return round(sum(m.potential_score(m.favourite) for m in pool.matches if m.favourite), 1)
+
+
+def card_stats(pool, participant):
+    """Numbers for the 'your card vs the bookies' panel."""
+    preds = {p.match_id: p for p in participant.predictions} if participant else {}
+    max_points = 0.0
+    underdogs = 0
+    picked = 0
+    boost_match_id = None
+    for m in pool.matches:
+        pred = preds.get(m.id)
+        if not pred:
+            continue
+        picked += 1
+        max_points += m.potential_score(pred.pick, boost=bool(pred.boost))
+        if pred.boost:
+            boost_match_id = m.id
+        if m.favourite and pred.pick != m.favourite:
+            underdogs += 1
+    return {
+        'picked': picked,
+        'total': len(pool.matches),
+        'max_points': round(max_points, 1),
+        'underdogs': underdogs,
+        'boost_match_id': boost_match_id,
+        'bookies_max': bookies_max(pool),
+    }
+
+
+def pool_state_version(pool):
+    """Cheap fingerprint of everything that should make open pages refresh."""
+    parts = [pool.status, pool.name, str(len(pool.participants))]
+    for m in pool.matches:
+        parts.append(f"{m.id}:{m.result or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
+                     f"{m.multiplier}:{m.participant_a}:{m.participant_b}:{len(m.predictions)}")
+    import hashlib
+    return hashlib.sha1('|'.join(parts).encode('utf-8')).hexdigest()[:12]
+
+
 def populate_match_from_fighter(match, side, fighter):
     """Copy Fighter DB data onto Match's denormalized fields for the given side ('a' or 'b')."""
     record = f"{fighter.wins}-{fighter.losses}-{fighter.draws}" if fighter.wins is not None else None
@@ -425,9 +540,10 @@ def create_pool():
     if not name:
         flash('Please enter a pool name.', 'error')
         return redirect(url_for('home'))
-    pool = Pool(name=name)
+    pool = Pool(name=name, creator_participant_id=0)  # 0 = creator has not joined yet
     db.session.add(pool)
     db.session.commit()
+    session[f'creator_{pool.id}'] = True
     flash(f'Pool "{pool.name}" created! Now add some matches.', 'success')
     return redirect(url_for('pool_view', pool_id=pool.id) + '#tab-pool')
 
@@ -447,35 +563,123 @@ def pool_view(pool_id):
     recent.insert(0, {'id': pool.id, 'name': pool.name, 'status': pool.status})
     session['recent_pools'] = recent[:5]
 
-    # Build leaderboard
-    leaderboard = sorted(pool.participants, key=lambda p: p.score(), reverse=True)
+    participants = sorted(pool.participants, key=lambda p: p.id)
+    colors = {p.id: AVATAR_COLORS[i % len(AVATAR_COLORS)] for i, p in enumerate(participants)}
 
-    # Build my predictions lookup
-    my_predictions = {}
-    if me:
-        for pred in me.predictions:
-            my_predictions[pred.match_id] = pred.pick
+    # My predictions (Prediction objects, keyed by match id)
+    my_preds = {pred.match_id: pred for pred in me.predictions} if me else {}
 
-    # Build prediction summary (how many picked A vs B per match)
-    pred_summary = {}
+    # Everyone's picks per match - only for fights whose picks are unlocked
+    picks = {}
     for match in pool.matches:
-        a_count = sum(1 for p in match.predictions if p.pick == 'a')
-        b_count = sum(1 for p in match.predictions if p.pick == 'b')
-        pred_summary[match.id] = {'a': a_count, 'b': b_count}
+        if match.picks_visible:
+            by_side = {'a': [], 'b': []}
+            for pred in sorted(match.predictions, key=lambda pr: pr.participant_id):
+                if pred.pick in by_side:
+                    by_side[pred.pick].append(pred)
+            picks[match.id] = by_side
 
-    # Build all predictions lookup for display after pool is locked/finished
-    all_predictions = {}
-    if pool.status in ('locked', 'finished'):
-        for participant in pool.participants:
-            all_predictions[participant.id] = {}
-            for pred in participant.predictions:
-                all_predictions[participant.id][pred.match_id] = pred.pick
+    # Standings: participants plus the Bookies ghost player
+    total = len(pool.matches)
+    has_bookies = any(m.favourite for m in pool.matches)
+    standings = []
+    for p in participants:
+        n_picked = len(p.predictions)
+        standings.append({
+            'key': f'p{p.id}', 'name': p.display_name, 'initial': (p.display_name[:1] or '?').upper(),
+            'color': colors[p.id], 'score': p.score(), 'is_me': bool(me and me.id == p.id),
+            'is_bookies': False, 'picked': n_picked, 'done': total > 0 and n_picked >= total,
+        })
+    if has_bookies and participants:
+        standings.append({
+            'key': 'bookies', 'name': 'The Bookies', 'initial': '%', 'color': BOOKIES_COLOR,
+            'score': bookies_score(pool), 'is_me': False, 'is_bookies': True,
+            'picked': total, 'done': True,
+        })
+    standings.sort(key=lambda r: (-r['score'], r['is_bookies'], r['name'].lower()))
+    rank = 0
+    prev_score = None
+    for i, row in enumerate(standings):
+        if row['score'] != prev_score:
+            rank = i + 1
+            prev_score = row['score']
+        row['rank'] = rank
+
+    results_done = sum(1 for m in pool.matches if m.result)
+    next_match = next((m for m in pool.matches if not m.result), None)
+    winners = [r for r in standings if r['rank'] == 1 and not r['is_bookies']] or \
+              [r for r in standings if not r['is_bookies']][:1]
 
     return render_template('pool.html',
-                           pool=pool, me=me, leaderboard=leaderboard,
-                           my_predictions=my_predictions,
-                           pred_summary=pred_summary,
-                           all_predictions=all_predictions)
+                           pool=pool, me=me, standings=standings, colors=colors,
+                           my_preds=my_preds, picks=picks,
+                           stats=card_stats(pool, me) if me else None,
+                           has_bookies=has_bookies,
+                           results_done=results_done, next_match=next_match,
+                           winners=winners,
+                           is_manager=is_pool_manager(pool, me),
+                           manager_name=pool_manager_name(pool),
+                           can_result=bool(me or session.get(f'creator_{pool.id}')),
+                           state_version=pool_state_version(pool),
+                           boost_factor=BOOST_FACTOR)
+
+
+@app.route('/pool/<pool_id>/state.json')
+def pool_state(pool_id):
+    pool = get_pool_or_404(pool_id)
+    resp = jsonify({'version': pool_state_version(pool), 'status': pool.status})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.route('/pool/<pool_id>/pick', methods=['POST'])
+def save_pick(pool_id):
+    """Autosave one pick (and the Lock of the Night boost) from the fight card."""
+    pool = get_pool_or_404(pool_id)
+    me = current_participant(pool_id)
+    if not me:
+        return jsonify({'ok': False, 'error': 'Please join the pool first.'}), 403
+    if pool.status != 'open':
+        return jsonify({'ok': False, 'error': 'Picks are locked.'}), 409
+
+    data = request.get_json(silent=True) or request.form
+    try:
+        match_id = int(data.get('match_id'))
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Unknown fight.'}), 400
+    match = db.session.get(Match, match_id)
+    if not match or match.pool_id != pool.id:
+        return jsonify({'ok': False, 'error': 'Unknown fight.'}), 404
+
+    pred = Prediction.query.filter_by(participant_id=me.id, match_id=match.id).first()
+    pick = data.get('pick')
+    if pick in ('a', 'b'):
+        if pred:
+            pred.pick = pick
+        else:
+            pred = Prediction(participant_id=me.id, match_id=match.id, pick=pick, boost=False)
+            db.session.add(pred)
+
+    if 'boost' in data:
+        want = data.get('boost') in (True, 'true', '1', 1, 'on')
+        if want and not pred:
+            return jsonify({'ok': False, 'error': 'Pick a fighter first, then boost.'}), 400
+        if want:
+            for other in me.predictions:
+                other.boost = False
+            pred.boost = True
+        elif pred:
+            pred.boost = False
+
+    db.session.commit()
+    db.session.refresh(me)
+    stats = card_stats(pool, me)
+    stats['ok'] = True
+    stats['potential'] = {
+        str(m.id): m.potential_score(p.pick, boost=bool(p.boost))
+        for m in pool.matches for p in [next((x for x in me.predictions if x.match_id == m.id), None)] if p
+    }
+    return jsonify(stats)
 
 
 # ---------------------------------------------------------------------------
@@ -514,6 +718,9 @@ def join_pool(pool_id):
         db.session.add(participant)
         db.session.commit()
         session[f'participant_{pool_id}'] = participant.id
+        if pool.creator_participant_id == 0 and session.get(f'creator_{pool_id}'):
+            pool.creator_participant_id = participant.id
+            db.session.commit()
         flash(f'Welcome, {name}! Make your predictions below.', 'success')
         return redirect(url_for('pool_view', pool_id=pool_id))
 
@@ -1091,27 +1298,48 @@ def csv_template(pool_id):
 # Routes — Pool Status Changes
 # ---------------------------------------------------------------------------
 
+def _manager_required(pool):
+    """Return a redirect response if the visitor may not manage this pool, else None."""
+    if is_pool_manager(pool, current_participant(pool.id)):
+        return None
+    flash(f'Only {pool_manager_name(pool)} can do that.', 'error')
+    return redirect(url_for('pool_view', pool_id=pool.id) + '#tab-pool')
+
+
 @app.route('/pool/<pool_id>/lock', methods=['POST'])
 def lock_pool(pool_id):
     pool = get_pool_or_404(pool_id)
+    denied = _manager_required(pool)
+    if denied:
+        return denied
     pool.status = 'locked'
     db.session.commit()
-    flash('Pool locked — no more predictions allowed.', 'success')
+    flash('Pool locked. Picks unlock fight by fight.', 'success')
     return redirect(url_for('pool_view', pool_id=pool_id))
 
 
 @app.route('/pool/<pool_id>/reopen', methods=['POST'])
 def reopen_pool(pool_id):
     pool = get_pool_or_404(pool_id)
-    pool.status = 'open'
+    denied = _manager_required(pool)
+    if denied:
+        return denied
+    # finished -> locked (fix a result); locked -> open (change picks)
+    pool.status = 'locked' if pool.status == 'finished' else 'open'
     db.session.commit()
-    flash('Pool reopened — predictions allowed again.', 'success')
+    if pool.status == 'open':
+        flash('Pool reopened. Picks can be changed again.', 'success')
+    else:
+        flash('Pool reopened for results.', 'success')
     return redirect(url_for('pool_view', pool_id=pool_id))
 
 
 @app.route('/pool/<pool_id>/finish', methods=['POST'])
 def finish_pool(pool_id):
     pool = get_pool_or_404(pool_id)
+    denied = _manager_required(pool)
+    if denied:
+        return denied
     if not pool.all_results_entered:
         flash('Enter results for all matches before finishing.', 'error')
         return redirect(url_for('pool_view', pool_id=pool_id))
@@ -1122,8 +1350,34 @@ def finish_pool(pool_id):
 
 
 # ---------------------------------------------------------------------------
-# Routes — Enter Results
+# Routes — Walkout (unlock picks) and Results: anyone in the pool
 # ---------------------------------------------------------------------------
+
+def _result_guard(pool):
+    """Results and walkouts are for people in the pool, once picks are locked."""
+    me = current_participant(pool.id)
+    if not (me or session.get(f'creator_{pool.id}')):
+        flash('Sign in to the pool to do that.', 'error')
+        return redirect(url_for('signin', pool_id=pool.id))
+    if pool.status == 'open':
+        flash('Lock the pool first.', 'error')
+        return redirect(url_for('pool_view', pool_id=pool.id))
+    return None
+
+
+@app.route('/pool/<pool_id>/reveal/<int:match_id>', methods=['POST'])
+def reveal_match(pool_id, match_id):
+    pool = get_pool_or_404(pool_id)
+    match = db.session.get(Match, match_id)
+    if not match or match.pool_id != pool_id:
+        abort(404)
+    denied = _result_guard(pool)
+    if denied:
+        return denied
+    match.revealed = True
+    db.session.commit()
+    return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
+
 
 @app.route('/pool/<pool_id>/result/<int:match_id>', methods=['POST'])
 def enter_result(pool_id, match_id):
@@ -1131,30 +1385,36 @@ def enter_result(pool_id, match_id):
     match = db.session.get(Match, match_id)
     if not match or match.pool_id != pool_id:
         abort(404)
+    denied = _result_guard(pool)
+    if denied:
+        return denied
 
     result = request.form.get('result')
     if result in ('a', 'b', 'draw'):
         match.result = result
+        match.revealed = True
         db.session.commit()
-        winner_name = match.participant_a if result == 'a' else (
-            match.participant_b if result == 'b' else 'Draw'
-        )
-        flash(f'Result recorded: {winner_name}', 'success')
     else:
         flash('Invalid result.', 'error')
 
-    return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
+    return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
 
 
 @app.route('/pool/<pool_id>/result/<int:match_id>/clear', methods=['POST'])
 def clear_result(pool_id, match_id):
     pool = get_pool_or_404(pool_id)
     match = db.session.get(Match, match_id)
-    if match and match.pool_id == pool_id:
-        match.result = None
-        db.session.commit()
-        flash('Result cleared.', 'success')
-    return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
+    if not match or match.pool_id != pool_id:
+        abort(404)
+    denied = _result_guard(pool)
+    if denied:
+        return denied
+    match.result = None
+    if pool.status == 'finished':
+        pool.status = 'locked'
+    db.session.commit()
+    flash('Result cleared.', 'success')
+    return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
 
 
 # ---------------------------------------------------------------------------
@@ -1164,6 +1424,9 @@ def clear_result(pool_id, match_id):
 @app.route('/pool/<pool_id>/delete', methods=['POST'])
 def delete_pool(pool_id):
     pool = get_pool_or_404(pool_id)
+    denied = _manager_required(pool)
+    if denied:
+        return denied
     db.session.delete(pool)
     db.session.commit()
     flash('Pool deleted.', 'success')
@@ -1353,6 +1616,32 @@ def fighter_delete(fighter_id):
 
 
 # ---------------------------------------------------------------------------
+# Routes — Installable web app (Add to Home Screen)
+# ---------------------------------------------------------------------------
+
+@app.route('/manifest.webmanifest')
+def manifest():
+    resp = jsonify({
+        'name': 'Prediction Pool',
+        'short_name': 'Pool',
+        'description': 'Fight night predictions with friends',
+        'start_url': '/',
+        'scope': '/',
+        'display': 'standalone',
+        'background_color': '#07070A',
+        'theme_color': '#07070A',
+        'icons': [
+            {'src': url_for('static', filename='icon-192.png'), 'sizes': '192x192', 'type': 'image/png'},
+            {'src': url_for('static', filename='icon-512.png'), 'sizes': '512x512', 'type': 'image/png'},
+            {'src': url_for('static', filename='icon-512.png'), 'sizes': '512x512', 'type': 'image/png',
+             'purpose': 'maskable'},
+        ],
+    })
+    resp.headers['Content-Type'] = 'application/manifest+json'
+    return resp
+
+
+# ---------------------------------------------------------------------------
 # Init DB
 # ---------------------------------------------------------------------------
 
@@ -1411,6 +1700,26 @@ with app.app_context():
                 db.session.commit()
             except Exception:
                 db.session.rollback()
+
+
+def _ensure_column(table, column, ddl_type):
+    """Add a column to an existing table if it is missing (SQLite and PostgreSQL)."""
+    from sqlalchemy import inspect as _inspect
+    try:
+        existing = {c['name'] for c in _inspect(db.engine).get_columns(table)}
+        if column not in existing:
+            db.session.execute(db.text(f'ALTER TABLE "{table}" ADD COLUMN {column} {ddl_type}'))
+            db.session.commit()
+            logger.info("Added column %s.%s", table, column)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Could not add column %s.%s", table, column)
+
+
+with app.app_context():
+    _ensure_column('prediction', 'boost', 'BOOLEAN DEFAULT FALSE')
+    _ensure_column('match', 'revealed', 'BOOLEAN DEFAULT FALSE')
+    _ensure_column('pool', 'creator_participant_id', 'INTEGER')
 
 
 if __name__ == '__main__':
