@@ -28,6 +28,7 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Hidden picks + live mode:** `Match.revealed` unlocks everyone's picks per fight ("walkout"); entering a result also reveals. `Prediction.boost` is the Lock of the Night (x2, one per participant per pool). "The Bookies" is a computed ghost player (always the favourite), not a DB row. Open pool pages poll `/pool/<id>/state.json` and reload when the version changes; animations replay from a `sessionStorage` snapshot.
 - **Pool creator:** `Pool.creator_participant_id` (NULL = legacy pool, anyone can manage; 0 = creator not joined yet). Only the creator can lock/reopen/finish/delete. Results: any signed-in participant.
 - **Bonus scoring:** `Prediction.pick_method` / `pick_round` vs `Match.result_method` / `result_round`: +2 method, +3 KO round (constants at top of the models section). Points = (odds x multiplier + bonuses) x 2 if boosted.
+- **Glory card import + result suggestions:** `Pool.glory_event_id` links a pool to a Glory event; `Match.glory_fight_id` links a fight. `/pool/<id>/import` previews the card (TBD tournament slots are skipped and can be imported later). `/pool/<id>/suggestions.json` returns results spotted at Glory (post-fight stats) or Wikipedia; they are never saved automatically, someone in the pool confirms with one tap.
 - **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
 
 ## File Structure
@@ -36,6 +37,8 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 |------|---------|
 | `app.py` | Main app: models (Pool, Match, Participant, Prediction, Fighter), all routes, helpers |
 | `fighter_lookup.py` | Fighter data lookup: Glory API -> Wikidata -> Wikipedia fallback chain |
+| `glory_events.py` | Glory events: upcoming cards, fight lists, result suggestions (Glory API events collection + Wikipedia "<year> in Glory") |
+| `templates/import.html` | Import a Glory card: event chooser + editable preview (tick fights, odds, multiplier) |
 | `odds_lookup.py` | Odds auto-fetch via The Odds API (free tier, 500 req/month) |
 | `sync_fighters.py` | Standalone script: bulk-sync all Glory fighters into the database (run locally with `DATABASE_URL`) |
 | `migrate_to_pg.py` | One-time SQLite -> PostgreSQL migration script |

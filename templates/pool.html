@@ -179,7 +179,7 @@
          data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}" data-result-text="{{ match.result_text }}"
          data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
     <header class="fight-top">
-        <span class="kicker muted">Fight {{ loop.index }}</span>
+        <span class="kicker muted">Fight {{ loop.index }}{% if match.card_label %} · {{ match.card_label }}{% endif %}</span>
         {% if is_next %}<span class="chip chip-live chip-xs"><span class="live-dot"></span>Up next</span>{% endif %}
         {% if match.result %}<span class="chip chip-final chip-xs">Final</span>{% endif %}
         {% if my_pred and my_pred.boost and pool.status != 'open' %}<span class="chip chip-boost chip-xs">Your lock ×{{ boost_factor }}</span>{% endif %}
@@ -267,6 +267,13 @@
         {% endif %}
 
         {% if can_result %}
+        {% if not match.result %}
+        <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}" class="suggestion" data-suggestion="{{ match.id }}" hidden>
+            <input type="hidden" name="result"><input type="hidden" name="method"><input type="hidden" name="round">
+            <span class="suggestion-text"><span class="kicker lime-text">Result spotted</span><span class="suggestion-line"></span></span>
+            <button type="submit" class="btn-confirm">Confirm</button>
+        </form>
+        {% endif %}
         <details class="result-entry">
             <summary>{% if match.result %}Change result{% else %}Enter result{% endif %}</summary>
             <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}" class="result-form">
@@ -311,7 +318,15 @@
 {% endif %}
 
 {% else %}
+{% if is_manager and pool.status == 'open' %}
+<a class="import-cta mt-2" href="{{ url_for('import_card', pool_id=pool.id) }}">
+    <div><strong>Import a Glory card</strong><span>Pick the event and the whole fight card is loaded for you.</span></div>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+</a>
+<p class="mt-2" style="color: var(--text-muted);">Or <a href="#" onclick="switchTab('tab-pool'); return false;">add fights by hand</a>.</p>
+{% else %}
 <p class="mt-2" style="color: var(--text-muted);">No fights yet. <a href="#" onclick="switchTab('tab-pool'); return false;">Add the fight card</a> to get started.</p>
+{% endif %}
 {% endif %}
 
 {% if pool.status == 'locked' and pool.all_results_entered and pool.matches and is_manager %}
@@ -448,6 +463,16 @@
     </div>
 </div>
 {% endfor %}
+
+{# --- Import a Glory card --- #}
+{% if is_manager and pool.status == 'open' %}
+<div class="section-title">Glory Fight Card</div>
+<a class="import-cta" href="{{ url_for('import_card', pool_id=pool.id) }}">
+    <div><strong>{% if pool.glory_event_id %}Add more fights from the card{% else %}Import a Glory card{% endif %}</strong>
+    <span>Pick the event, tick the fights, done. Fighters, records and photos come along.</span></div>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+</a>
+{% endif %}
 
 {# --- Add match --- #}
 <div class="section-title">Add Match</div>
@@ -809,6 +834,38 @@ function checkState() {
             }
         }).catch(function() {});
 }
+{% if pool.status == 'locked' and pool.glory_event_id and can_result and not pool.all_results_entered %}
+// Results spotted at Glory or Wikipedia: shown as a one-tap confirm, never saved automatically
+var METHOD_TEXT = { ko: 'KO/TKO', dec: 'decision' };
+function checkSuggestions() {
+    if (document.hidden) return;
+    fetch('/pool/' + POOL_ID + '/suggestions.json', { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+            var all = j.suggestions || {};
+            document.querySelectorAll('form[data-suggestion]').forEach(function(form) {
+                var s = all[form.dataset.suggestion];
+                if (!s) { form.hidden = true; return; }
+                var card = form.closest('.fight');
+                var line;
+                if (s.winner === 'draw') line = 'Draw';
+                else {
+                    line = (s.winner === 'a' ? card.dataset.a : card.dataset.b) + ' wins';
+                    if (s.method) line += ' by ' + METHOD_TEXT[s.method] + (s.round ? ' in round ' + s.round : '');
+                }
+                form.querySelector('[name=result]').value = s.winner;
+                form.querySelector('[name=method]').value = s.method || '';
+                form.querySelector('[name=round]').value = s.round || '';
+                form.querySelector('.suggestion-line').textContent = line + ' · via ' + s.source;
+                form.hidden = false;
+            });
+        }).catch(function() {});
+}
+checkSuggestions();
+setInterval(checkSuggestions, 60000);
+document.addEventListener('visibilitychange', function() { if (!document.hidden) checkSuggestions(); });
+{% endif %}
+
 setInterval(checkState, {{ 6000 if pool.status == 'locked' else 15000 }});
 document.addEventListener('visibilitychange', function() { if (!document.hidden) checkState(); });
 window.addEventListener('pagehide', takeSnapshot);

@@ -21,11 +21,17 @@
 </div>
 {% endif %}
 
+<div class="card" id="events-card" hidden {% if not recent_pools %}style="margin-top: 1.5rem;"{% endif %}>
+    <div class="section-title" style="margin-top: 0;">Start a Pool for a Glory Event</div>
+    <p style="margin-bottom: 0.75rem;"><small class="muted">Pick the event and the whole fight card is loaded for you.</small></p>
+    <div id="events-list" class="home-events"></div>
+</div>
+
 <div class="card" {% if not recent_pools %}style="margin-top: 1.5rem;"{% endif %}>
     <div class="section-title" style="margin-top: 0;">Create a New Pool</div>
     <form method="post" action="{{ url_for('create_pool') }}">
         <label for="pool-name">Pool Name</label>
-        <input type="text" name="name" id="pool-name" placeholder="e.g. Glory Heavyweight Finals 2026" required autofocus autocomplete="off">
+        <input type="text" name="name" id="pool-name" placeholder="e.g. Glory Heavyweight Finals 2026" required autocomplete="off">
         <button type="submit" class="btn btn-primary btn-full mt-2">Create Pool</button>
     </form>
 </div>
@@ -42,7 +48,44 @@
 {% endblock %}
 
 {% block scripts %}
+<style>
+    .home-events { display: flex; flex-direction: column; gap: 0.5rem; }
+    .home-event { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; width: 100%; text-align: left;
+        padding: 0.8rem 0.9rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; color: var(--text); cursor: pointer; font: inherit; min-height: 56px; }
+    .home-event:hover { border-color: var(--gold); }
+    .home-event-title { font-family: var(--font-condensed); font-weight: 700; font-size: 1.1rem; display: block; }
+    .home-event-sub { color: var(--text-muted); font-size: 0.82rem; display: block; }
+    .home-event-go { color: var(--gold); font-family: var(--font-condensed); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.78rem; white-space: nowrap; }
+</style>
 <script>
+fetch('/api/glory/events').then(function(r) { return r.json(); }).then(function(j) {
+    var events = (j.events || []).filter(function(e) { return e.upcoming; }).slice(0, 3);
+    if (!events.length) return;
+    var list = document.getElementById('events-list');
+    events.forEach(function(e) {
+        var form = document.createElement('form');
+        form.method = 'post'; form.action = '/create';
+        var input = document.createElement('input');
+        input.type = 'hidden'; input.name = 'glory_event_id'; input.value = e.id;
+        var btn = document.createElement('button');
+        btn.type = 'submit'; btn.className = 'home-event';
+        var text = document.createElement('span');
+        var title = document.createElement('span'); title.className = 'home-event-title'; title.textContent = e.title;
+        var sub = document.createElement('span'); sub.className = 'home-event-sub';
+        sub.textContent = [e.date_label, e.city].filter(Boolean).join(' · ');
+        text.appendChild(title); text.appendChild(sub);
+        var go = document.createElement('span'); go.className = 'home-event-go'; go.textContent = 'Start pool';
+        btn.appendChild(text); btn.appendChild(go);
+        form.appendChild(input); form.appendChild(btn);
+        form.addEventListener('submit', function() { go.textContent = 'Loading…'; });
+        list.appendChild(form);
+    });
+    var card = document.getElementById('events-card');
+    card.hidden = false;
+    var next = card.nextElementSibling;
+    if (next && card.style.marginTop) next.style.marginTop = '';
+}).catch(function() {});
+
 function goToPool(e) {
     e.preventDefault();
     const val = document.getElementById('pool-link').value.trim();

@@ -273,9 +273,15 @@ Implementation: `body.theme-olympics`, `body.theme-glory` CSS classes with CSS v
 - Fight Night Wrapped: personal recap slides at `/pool/<id>/wrapped` with a shareable poster (drawn on canvas)
 - "How scoring works" explainer on the pool page
 
-### Next up (round 3)
-- Import a whole Glory card in one tap; results suggested from Wikipedia
-- Push alerts, link previews for WhatsApp, season table across events
+### Fight Night 2.0, round 3a ✅ DONE (December 2026)
+- Start a pool straight from an upcoming Glory event (home page), or import a card into an existing pool
+- Editable import preview: untick fights, multiplier stepper, odds per fight (comma or dot)
+- Fight labels from the card (weight class, world title, Grand Prix round)
+- Result suggestions from Glory stats, with Wikipedia as second source: one-tap confirm, never automatic
+
+### Next up
+- Grand Prix: add semi-finals/final once fighters are known while the pool is locked (bracket picks)
+- Link previews for WhatsApp, push alerts, season table across events
 
 ### Settings UX overhaul ✅ DONE (76798aa)
 - Two-tab layout on pool page (My Predictions + Pool)

@@ -15,6 +15,7 @@ from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
 from fighter_lookup import lookup_fighter, _has_abbreviated_first_name
 from odds_lookup import lookup_odds
+import glory_events
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,9 @@ class Pool(db.Model):
     # Participant who created the pool (set when the creator joins). NULL for
     # legacy pools, where everyone may manage the pool like before.
     creator_participant_id = db.Column(db.Integer, nullable=True)
+    # Glory event this pool was built from (enables card import and result suggestions)
+    glory_event_id = db.Column(db.Integer, nullable=True)
+    event_starts_at = db.Column(db.String(40), nullable=True)  # ISO, UTC
     matches = db.relationship('Match', backref='pool', cascade='all, delete-orphan',
                               order_by='Match.order')
     participants = db.relationship('Participant', backref='pool', cascade='all, delete-orphan')
@@ -126,6 +130,10 @@ class Match(db.Model):
     # How the fight ended (optional): 'ko' or 'dec', and the round for a KO/TKO
     result_method = db.Column(db.String(10), nullable=True)
     result_round = db.Column(db.Integer, nullable=True)
+
+    # Imported from a Glory card: the fight's id there, and e.g. 'Heavyweight · World title'
+    glory_fight_id = db.Column(db.Integer, nullable=True)
+    card_label = db.Column(db.String(120), nullable=True)
 
     @property
     def result_text(self):
@@ -544,7 +552,12 @@ def refresh_fighter_from_glory(fighter):
     if not entry:
         return
 
-    fighter.name = entry.get('title', fighter.name)
+    apply_glory_entry(fighter, entry)
+
+
+def apply_glory_entry(fighter, entry):
+    """Copy a Glory API fighter entry onto a Fighter row."""
+    fighter.name = entry.get('title') or fighter.name
     fighter.first_name = entry.get('first_name') or fighter.first_name
     fighter.last_name = entry.get('last_name') or fighter.last_name
     fighter.wins = entry.get('wins') or fighter.wins or 0
@@ -561,11 +574,40 @@ def refresh_fighter_from_glory(fighter):
 
     img = entry.get('front_image') or entry.get('passport_image')
     if isinstance(img, dict):
-        fighter.image_url = img.get('url')
+        fighter.image_url = img.get('url') or fighter.image_url
     elif isinstance(img, str):
         fighter.image_url = img
 
     fighter.last_synced = datetime.utcnow()
+
+
+def glory_fighters_for(glory_ids, refresh=False):
+    """Fighter rows for Glory ids -> {glory_id: Fighter}. Unknown fighters are fetched and added;
+    with refresh=True known ones get their latest record and photo too."""
+    ids = [i for i in dict.fromkeys(glory_ids) if i]
+    known = {f.glory_id: f for f in Fighter.query.filter(Fighter.glory_id.in_(ids)).all()} if ids else {}
+    to_fetch = ids if refresh else [i for i in ids if i not in known]
+    for gid, entry in glory_events.fetch_fighters(to_fetch).items():
+        fighter = known.get(gid)
+        if not fighter:
+            slug = entry.get('slug') or f'glory-{gid}'
+            if Fighter.query.filter_by(slug=slug).first():
+                slug = f'{slug}-{gid}'
+            fighter = Fighter(glory_id=gid, slug=slug, name=entry.get('title') or slug)
+            db.session.add(fighter)
+            known[gid] = fighter
+        apply_glory_entry(fighter, entry)
+    db.session.flush()
+    return known
+
+
+def parse_odds(value):
+    """'1,85' or '1.85' -> 1.85 (None when empty or not a sensible decimal odd)."""
+    try:
+        odds = float((value or '').strip().replace(',', '.'))
+    except ValueError:
+        return None
+    return round(odds, 2) if 1.0 < odds <= 100 else None
 
 
 # ---------------------------------------------------------------------------
@@ -588,16 +630,36 @@ def home():
     return render_template('home.html', recent_pools=recent_pools)
 
 
+@app.route('/api/glory/events')
+def api_glory_events():
+    resp = jsonify({'events': glory_events.list_events()})
+    resp.headers['Cache-Control'] = 'max-age=300'
+    return resp
+
+
 @app.route('/create', methods=['POST'])
 def create_pool():
     name = request.form.get('name', '').strip()
+    event = None
+    try:
+        event_id = int(request.form.get('glory_event_id') or 0)
+    except ValueError:
+        event_id = 0
+    if event_id:
+        event = glory_events.fetch_event(event_id)
+        if event and not name:
+            name = event['title']
     if not name:
         flash('Please enter a pool name.', 'error')
         return redirect(url_for('home'))
-    pool = Pool(name=name, creator_participant_id=0)  # 0 = creator has not joined yet
+    pool = Pool(name=name[:200], creator_participant_id=0)  # 0 = creator has not joined yet
+    if event:
+        _link_pool_to_event(pool, event)
     db.session.add(pool)
     db.session.commit()
     session[f'creator_{pool.id}'] = True
+    if event:
+        return redirect(url_for('import_card', pool_id=pool.id))
     flash(f'Pool "{pool.name}" created! Now add some matches.', 'success')
     return redirect(url_for('pool_view', pool_id=pool.id) + '#tab-pool')
 
@@ -1405,6 +1467,118 @@ def upload_csv(pool_id):
     return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
 
 
+# ---------------------------------------------------------------------------
+# Routes — Import a Glory card
+# ---------------------------------------------------------------------------
+
+def _link_pool_to_event(pool, event):
+    pool.glory_event_id = event['id']
+    pool.event_starts_at = event.get('starts_at')
+    if not pool.description:
+        place = ', '.join(x for x in (event.get('venue'), event.get('city')) if x)
+        pool.description = ' · '.join(x for x in (event.get('date_label'), place) if x)
+
+
+@app.route('/pool/<pool_id>/import', methods=['GET', 'POST'])
+def import_card(pool_id):
+    pool = get_pool_or_404(pool_id)
+    denied = _manager_required(pool)
+    if denied:
+        return denied
+
+    try:
+        event_id = int(request.values.get('event') or pool.glory_event_id or 0)
+    except ValueError:
+        event_id = 0
+    if not event_id:
+        return render_template('import.html', pool=pool, event=None, fights=[],
+                               events=glory_events.list_events())
+
+    event = glory_events.fetch_event(event_id)
+    if not event:
+        flash('Could not load that card from Glory right now. Try again in a minute.', 'error')
+        return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
+
+    already = {m.glory_fight_id for m in pool.matches if m.glory_fight_id}
+    posting = request.method == 'POST'
+    try:
+        fighters = glory_fighters_for(
+            [gid for f in event['fights'] if not f['tbd'] for gid in (f['a_id'], f['b_id'])],
+            refresh=posting)
+    except Exception:
+        db.session.rollback()
+        logger.exception('Could not resolve fighters for event %s', event_id)
+        fighters = {}
+
+    fights = []
+    for f in event['fights']:
+        fa, fb = fighters.get(f['a_id']), fighters.get(f['b_id'])
+        fights.append(dict(f, fighter_a=fa, fighter_b=fb,
+                           name_a=(fa.name if fa else f['a_name']) or 'TBD',
+                           name_b=(fb.name if fb else f['b_name']) or 'TBD',
+                           imported=f['glory_fight_id'] in already,
+                           default_multiplier=2 if f['is_title'] else 1))
+
+    if not posting:
+        db.session.commit()  # keep newly discovered fighters
+        return render_template('import.html', pool=pool, event=event, fights=fights, events=[])
+
+    added = 0
+    order = max((m.order or 0 for m in pool.matches), default=-1) + 1
+    for f in fights:
+        fid = f['glory_fight_id']
+        if f['tbd'] or f['imported'] or not fid or not request.form.get(f'use_{fid}'):
+            continue
+        try:
+            multiplier = min(10, max(1, int(request.form.get(f'mult_{fid}') or 1)))
+        except ValueError:
+            multiplier = 1
+        match = Match(pool_id=pool.id, participant_a=f['name_a'], participant_b=f['name_b'],
+                      multiplier=multiplier, order=order, glory_fight_id=fid,
+                      card_label=f['label'] or None, data_fetched=True)
+        for side, fighter in (('a', f['fighter_a']), ('b', f['fighter_b'])):
+            if fighter:
+                populate_match_from_fighter(match, side, fighter)
+                setattr(match, f'fighter_{side}_id', fighter.id)
+        match.odds_a = parse_odds(request.form.get(f'odds_a_{fid}'))
+        match.odds_b = parse_odds(request.form.get(f'odds_b_{fid}'))
+        if match.odds_a or match.odds_b:
+            match.odds_source = 'Manual'
+            match.odds_fetched_at = datetime.utcnow()
+        db.session.add(match)
+        order += 1
+        added += 1
+
+    _link_pool_to_event(pool, event)
+    db.session.commit()
+    if added:
+        flash(f'{added} fight{"s" if added != 1 else ""} added from {event["title"]}.', 'success')
+    else:
+        flash('No fights were selected.', 'error')
+    return redirect(url_for('pool_view', pool_id=pool_id))
+
+
+@app.route('/pool/<pool_id>/suggestions.json')
+def result_suggestions(pool_id):
+    """Results spotted at Glory / Wikipedia for fights that have no result yet.
+    Nothing is saved here: someone in the pool confirms each one with a tap."""
+    pool = get_pool_or_404(pool_id)
+    out = {}
+    if pool.status == 'locked' and pool.glory_event_id and \
+            (current_participant(pool_id) or session.get(f'creator_{pool_id}')):
+        open_matches = [{'id': m.id, 'glory_fight_id': m.glory_fight_id,
+                         'a': m.participant_a, 'b': m.participant_b}
+                        for m in pool.matches if not m.result]
+        if open_matches:
+            try:
+                out = glory_events.suggest_results(pool.glory_event_id, open_matches)
+            except Exception:
+                logger.exception('Result suggestions failed for pool %s', pool_id)
+    resp = jsonify({'suggestions': {str(k): v for k, v in out.items()}})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
 @app.route('/pool/<pool_id>/csv-template')
 def csv_template(pool_id):
     """Download an example CSV template."""
@@ -1873,6 +2047,10 @@ with app.app_context():
     _ensure_column('prediction', 'pick_round', 'INTEGER')
     _ensure_column('match', 'result_method', 'VARCHAR(10)')
     _ensure_column('match', 'result_round', 'INTEGER')
+    _ensure_column('pool', 'glory_event_id', 'INTEGER')
+    _ensure_column('pool', 'event_starts_at', 'VARCHAR(40)')
+    _ensure_column('match', 'glory_fight_id', 'INTEGER')
+    _ensure_column('match', 'card_label', 'VARCHAR(120)')
 
 
 if __name__ == '__main__':
