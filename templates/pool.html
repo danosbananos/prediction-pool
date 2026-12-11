@@ -33,7 +33,6 @@
     {% if interactive %}<button type="button" class="{{ cls }}" data-pick="{{ side }}" aria-pressed="{{ 'true' if picked else 'false' }}">
     {% else %}<div class="{{ cls }}" {% if not me and pool.status == 'open' %}onclick="showSignInToast()"{% endif %}>{% endif %}
         {% if img %}<img src="{{ img }}" alt="" class="corner-photo" loading="lazy" onerror="this.remove()">{% endif %}
-        <span class="corner-label">{{ 'Red corner' if side == 'a' else 'Blue corner' }}</span>
         <span class="corner-name">{{ name }}</span>
         <span class="corner-meta">{{ flag or '' }} {{ record or '' }}</span>
         {% if odds %}<span class="corner-odds">{{ '%.2f'|format(odds) }}</span>{% endif %}
@@ -105,63 +104,41 @@
 </div>
 {% endif %}
 
+{% if is_manager %}
 {# ---- Tab Bar --------------------------------------------------------- #}
 <div class="tab-bar">
     <button class="tab-btn active" data-tab="tab-predictions" onclick="switchTab('tab-predictions')">Fight Night</button>
     <button class="tab-btn" data-tab="tab-pool" onclick="switchTab('tab-pool')">Manage</button>
 </div>
+{% endif %}
 
 {# ================================================================== #}
 {# TAB 1 — FIGHT NIGHT                                                 #}
 {# ================================================================== #}
 <div id="tab-predictions" class="tab-panel active">
 
-{% if pool.status == 'open' and pool.matches %}
-<details class="howto">
-    <summary>How scoring works</summary>
-    <ul>
-        <li><strong>Pick the winner:</strong> you score the odds × the fight's multiplier.</li>
-        <li><strong>Call how it ends:</strong> +{{ method_bonus }} for KO/TKO or decision, +{{ round_bonus }} more for the right KO round.</li>
-        <li><strong>Lock of the Night:</strong> boost one pick to double everything it scores.</li>
-        <li><strong>Sealed picks:</strong> nobody sees your picks until that fight walks out.</li>
-    </ul>
-</details>
-{% endif %}
-
-{# ---- Your card vs the bookies (while picks are open) ----------------- #}
+{# ---- Your card (while picks are open): one compact, sticky line ------ #}
 {% if me and pool.status == 'open' and pool.matches %}
 <div class="mycard" id="mycard">
-    <div class="mycard-head">
-        <span class="kicker">Your card</span>
-        <span class="kicker gold"><span id="stat-picked">{{ stats.picked }}</span> / {{ stats.total }} picked</span>
+    <div class="mycard-line">
+        <span><strong id="stat-picked">{{ stats.picked }}</strong>/{{ stats.total }} picked</span>
+        <span>max <strong class="gold" id="stat-max">{{ '%.1f'|format(stats.max_points) }}</strong> pts</span>
+        {% if has_bookies %}<span>Bookies <strong id="stat-bookies">{{ '%.1f'|format(stats.bookies_max) }}</strong></span>{% endif %}
+        <span class="mycard-boost" id="boost-status" data-on="{{ 'true' if stats.boost_match_id else 'false' }}" title="Lock of the Night">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+            <span id="boost-status-text" class="sr-only">{% if stats.boost_match_id %}Lock of the Night is set. It doubles that pick.{% else %}Lock of the Night not used yet. Boost one pick to double it.{% endif %}</span>
+        </span>
     </div>
     <div class="progress"><div class="progress-fill" id="stat-progress" style="width: {{ (100 * stats.picked / stats.total)|round|int if stats.total else 0 }}%"></div></div>
-    <div class="mycard-grid">
-        <div class="mycard-stat">
-            <span class="kicker muted">You · max points</span>
-            <span class="big-num gold" id="stat-max">{{ '%.1f'|format(stats.max_points) }}</span>
-            <span class="mycard-note"><span id="stat-underdogs">{{ stats.underdogs }}</span> underdog pick<span id="stat-underdogs-s">{{ '' if stats.underdogs == 1 else 's' }}</span></span>
-        </div>
-        {% if has_bookies %}
-        <div class="mycard-stat">
-            <span class="kicker muted">The Bookies</span>
-            <span class="big-num" id="stat-bookies">{{ '%.1f'|format(stats.bookies_max) }}</span>
-            <span class="mycard-note">every favourite, no boost</span>
-        </div>
-        {% endif %}
-    </div>
-    <div class="mycard-boost" id="boost-status" data-on="{{ 'true' if stats.boost_match_id else 'false' }}">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
-        <span id="boost-status-text">{% if stats.boost_match_id %}Lock of the Night is set. It doubles that pick.{% else %}Lock of the Night not used yet. Boost one pick to double it.{% endif %}</span>
-    </div>
+    <span hidden><span id="stat-underdogs">{{ stats.underdogs }}</span><span id="stat-underdogs-s"></span></span>
 </div>
 {% endif %}
 
 {# ---- Standings ------------------------------------------------------- #}
 {% if standings %}
 <div class="section-title">{% if pool.status == 'open' %}In the pool{% elif pool.status == 'locked' %}Live standings{% else %}Final standings{% endif %}</div>
-<div class="standings" id="standings" data-status="{{ pool.status }}">
-    {% for row in standings %}
+<div class="standings{% if pool.status == 'open' %} standings-compact{% endif %}" id="standings" data-status="{{ pool.status }}">
+    {% for row in standings %}{% if not (pool.status == 'open' and row.is_bookies) %}
     <div class="standing-row{% if row.is_me %} is-me{% endif %}{% if row.is_bookies %} is-bookies{% endif %}{% if pool.status != 'open' and row.rank == 1 and row.score > 0 %} is-leader{% endif %}"
          data-key="{{ row.key }}" data-score="{{ row.score }}" data-rank="{{ row.rank }}">
         {% if pool.status != 'open' %}<span class="standing-rank">{{ row.rank }}</span>{% endif %}
@@ -178,7 +155,7 @@
             <span class="standing-score">{{ '%.1f'|format(row.score) }}</span>
         {% endif %}
     </div>
-    {% endfor %}
+    {% endif %}{% endfor %}
 </div>
 {% endif %}
 
@@ -187,8 +164,22 @@
 {% endif %}
 
 {# ---- Fight cards ------------------------------------------------------ #}
+{% set howto %}
+{% if pool.status == 'open' and pool.matches %}
+<details class="howto">
+    <summary>How scoring works</summary>
+    <ul>
+        <li><strong>Pick the winner:</strong> you score the odds × the fight's multiplier.</li>
+        <li><strong>Call how it ends:</strong> +{{ method_bonus }} for KO/TKO or decision, +{{ round_bonus }} more for the right KO round.</li>
+        <li><strong>Lock of the Night:</strong> boost one pick to double everything it scores.</li>
+        <li><strong>Sealed picks:</strong> nobody sees your picks until that fight walks out.</li>
+    </ul>
+</details>
+{% endif %}
+{% endset %}
 {% if pool.matches %}
 <div class="section-title">Fight card</div>
+{{ howto }}
 
 {% for match in pool.matches %}
 {% set my_pred = my_preds.get(match.id) %}
@@ -200,7 +191,7 @@
          data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}" data-result-text="{{ match.result_text }}"
          data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
     <header class="fight-top">
-        <span class="kicker muted">Fight {{ loop.index }}{% if match.card_label %} · {{ match.card_label }}{% endif %}</span>
+        <span class="kicker muted">{% if match.card_label %}{{ loop.index }} · {{ match.card_label|replace('Grand Prix', 'GP') }}{% else %}Fight {{ loop.index }}{% endif %}</span>
         {% if late_open %}<span class="chip chip-boost chip-xs">Picks open</span>{% endif %}
         {% if is_next %}<span class="chip chip-live chip-xs"><span class="live-dot"></span>Up next</span>{% endif %}
         {% if match.result %}<span class="chip chip-final chip-xs">Final</span>{% endif %}
@@ -271,7 +262,7 @@
         <div class="sealed">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             <span>Picks sealed{% if my_pred %} · you have {{ match.participant_a if my_pred.pick == 'a' else match.participant_b }}{% if my_pred.method_text %} by {{ my_pred.method_text }}{% endif %}{% endif %}</span>
-            {% if can_result %}
+            {% if can_result and is_next %}
             <form method="post" action="{{ url_for('reveal_match', pool_id=pool.id, match_id=match.id) }}">
                 <button type="submit" class="btn-walkout">Walkout: unlock picks</button>
             </form>
@@ -298,7 +289,12 @@
         </form>
         {% endif %}
         <details class="result-entry">
-            <summary>{% if match.result %}Change result{% else %}Enter result{% endif %}</summary>
+            <summary>{% if match.result %}Edit result{% elif is_next or match.picks_visible %}Enter result{% else %}Walkout or result{% endif %}</summary>
+            {% if not match.picks_visible and not is_next %}
+            <form method="post" action="{{ url_for('reveal_match', pool_id=pool.id, match_id=match.id) }}" class="result-walkout">
+                <button type="submit" class="btn-walkout">Walkout: unlock picks</button>
+            </form>
+            {% endif %}
             <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}" class="result-form">
                 <div class="result-group">
                     <span class="kicker muted">Winner</span>
@@ -348,7 +344,7 @@
 </a>
 <p class="mt-2" style="color: var(--text-muted);">Or <a href="#" onclick="switchTab('tab-pool'); return false;">add fights by hand</a>.</p>
 {% else %}
-<p class="mt-2" style="color: var(--text-muted);">No fights yet. <a href="#" onclick="switchTab('tab-pool'); return false;">Add the fight card</a> to get started.</p>
+<p class="mt-2" style="color: var(--text-muted);">No fights yet.{% if is_manager %} <a href="#" onclick="switchTab('tab-pool'); return false;">Add the fight card</a> to get started.{% else %} They show up here as soon as the card is added.{% endif %}</p>
 {% endif %}
 {% endif %}
 
@@ -391,17 +387,15 @@
         {% endif %}
     </div>
     {% else %}
-    <div class="hint">Only {{ manager_name }} can lock, reopen or finish this pool.</div>
+    <div class="hint">Only {{ manager_name }} can manage this pool.</div>
     {% endif %}
 </div>
+{% if is_manager %}
 
-{# --- Admin match cards (accordion) --- #}
-<div class="section-title">Matches ({{ pool.matches|length }})</div>
-
+{# --- Fights: odds and multiplier save as you type; tap a fight for the rest --- #}
+<div class="section-title">Fights ({{ pool.matches|length }})</div>
 {% if pool.matches %}
-<form method="post" action="{{ url_for('fetch_all_fighter_data', pool_id=pool.id) }}" style="margin-bottom: 1rem;">
-    <button type="submit" class="btn btn-outline btn-sm">Fetch Missing Fighter Data</button>
-</form>
+<p class="manage-hint">Odds and multipliers save as you type. Tap a fight to change names or delete it.</p>
 {% endif %}
 
 {% for match in pool.matches %}
@@ -411,10 +405,26 @@
         <span class="fighter-names">
             {{ match.fighter_a_flag or '' }} {{ match.participant_a }} vs {{ match.participant_b }} {{ match.fighter_b_flag or '' }}
         </span>
-        {% if match.odds_a %}<span class="odds-badge">{{ '%.2f'|format(match.odds_a) }}</span>{% endif %}
-        {% if match.odds_b %}<span class="odds-badge">{{ '%.2f'|format(match.odds_b) }}</span>{% endif %}
-        <span class="match-points">×{{ match.multiplier }}</span>
+        <span class="quick-saved" aria-live="polite"></span>
         <span class="chevron">▼</span>
+    </div>
+    <div class="quick-row" data-quick="{{ match.id }}">
+        <label class="quick-field">
+            <span class="kicker muted">Odds {{ match.participant_a.split(' ')[-1] }}</span>
+            <input type="text" inputmode="decimal" data-field="odds_a" value="{{ '%.2f'|format(match.odds_a) if match.odds_a else '' }}" placeholder="1.50" autocomplete="off">
+        </label>
+        <label class="quick-field">
+            <span class="kicker muted">Odds {{ match.participant_b.split(' ')[-1] }}</span>
+            <input type="text" inputmode="decimal" data-field="odds_b" value="{{ '%.2f'|format(match.odds_b) if match.odds_b else '' }}" placeholder="2.60" autocomplete="off">
+        </label>
+        <div class="quick-field">
+            <span class="kicker muted">Multiplier</span>
+            <div class="stepper">
+                <button type="button" data-step="-1" aria-label="Lower multiplier">&minus;</button>
+                <input type="number" data-field="multiplier" value="{{ match.multiplier or 1 }}" min="1" max="10" readonly aria-label="Multiplier">
+                <button type="button" data-step="1" aria-label="Raise multiplier">+</button>
+            </div>
+        </div>
     </div>
     <div class="admin-match-body">
         {# Unified match editing form (names, odds, multiplier, fighter data) #}
@@ -427,24 +437,14 @@
                     <input type="text" name="participant_a" class="edit-fighter-a" value="{{ match.participant_a }}" placeholder="Fighter A">
                 </div>
                 <div>
-                    <label>Fighter A Odds</label>
-                    <input type="text" name="odds_a" value="{{ '%.2f'|format(match.odds_a) if match.odds_a else '' }}" placeholder="e.g. 1.50" inputmode="decimal">
-                </div>
-                <div>
                     <label>Fighter B</label>
                     <input type="text" name="participant_b" class="edit-fighter-b" value="{{ match.participant_b }}" placeholder="Fighter B">
                 </div>
-                <div>
-                    <label>Fighter B Odds</label>
-                    <input type="text" name="odds_b" value="{{ '%.2f'|format(match.odds_b) if match.odds_b else '' }}" placeholder="e.g. 2.80" inputmode="decimal">
-                </div>
             </div>
-            <label>Multiplier</label>
-            <input type="number" name="multiplier" value="{{ match.multiplier }}" min="1" style="max-width: 5rem;">
 
             {# Fighter data fields #}
-            <div style="margin-top: 0.75rem; border-top: 1px solid var(--border); padding-top: 0.75rem;">
-                <label style="margin-top: 0; font-size: 0.72rem; color: var(--text-dim);">Fighter Data</label>
+            <details class="fighter-details">
+                <summary>Photo, record and nationality</summary>
                 <label>{{ match.participant_a }} — Image URL</label>
                 <input type="text" name="fighter_a_image" value="{{ match.fighter_a_image or '' }}" placeholder="https://...">
                 <div class="admin-edit-grid">
@@ -469,20 +469,19 @@
                         <input type="text" name="fighter_b_nationality" value="{{ match.fighter_b_nationality or '' }}" placeholder="e.g. Morocco">
                     </div>
                 </div>
-            </div>
+                <div class="admin-actions">
+                    <button type="submit" class="btn btn-outline btn-sm" onclick="document.getElementById('action_{{ match.id }}').value='refetch_fighter_data'">Look up again</button>
+                    {% if odds_api %}<button type="submit" class="btn btn-outline btn-sm" onclick="document.getElementById('action_{{ match.id }}').value='refetch_odds'">Re-fetch odds</button>{% endif %}
+                </div>
+            </details>
 
             <input type="hidden" name="_action" id="action_{{ match.id }}" value="save">
-            <div class="admin-actions">
-                <button type="submit" class="btn btn-secondary btn-sm">Save</button>
-                <button type="submit" class="btn btn-outline btn-sm" onclick="document.getElementById('action_{{ match.id }}').value='refetch_odds'">Re-fetch Odds</button>
-                <button type="submit" class="btn btn-outline btn-sm" onclick="document.getElementById('action_{{ match.id }}').value='refetch_fighter_data'">Re-fetch Fighter Data</button>
+            <div class="admin-actions admin-actions-split">
+                <button type="submit" class="btn btn-secondary btn-sm">Save names</button>
+                <button type="submit" form="delete_{{ match.id }}" class="btn btn-danger btn-sm" onclick="return confirm('Delete this fight and everyone\'s picks for it?')">Delete fight</button>
             </div>
         </form>
-        <div class="admin-actions" style="margin-top: 0.35rem;">
-            <form method="post" action="{{ url_for('delete_match', pool_id=pool.id, match_id=match.id) }}">
-                <button type="submit" class="btn btn-danger btn-sm" onclick="return confirm('Delete this match?')">Delete</button>
-            </form>
-        </div>
+        <form method="post" id="delete_{{ match.id }}" action="{{ url_for('delete_match', pool_id=pool.id, match_id=match.id) }}"></form>
     </div>
 </div>
 {% endfor %}
@@ -498,7 +497,7 @@
 {% endif %}
 
 {# --- Add match --- #}
-<div class="section-title">Add Match</div>
+<div class="section-title">Add a fight by hand</div>
 <div class="card">
     <form method="post" action="{{ url_for('add_match', pool_id=pool.id) }}" id="add-match-form">
         <div class="inline-form">
@@ -513,7 +512,8 @@
 </div>
 
 {# --- CSV Upload --- #}
-<div class="section-title">Import Matches from CSV</div>
+<details class="manage-more">
+<summary>Import fights from a CSV file</summary>
 <div class="card">
     <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 0.75rem;">
         Upload a CSV to bulk-import matches with optional odds and fighter data.
@@ -546,11 +546,10 @@
         </div>
     </form>
 </div>
+</details>
 
-{# --- Link to settings --- #}
-<p class="mt-2 text-center">
-    <a href="{{ url_for('pool_settings', pool_id=pool.id) }}" style="font-size: 0.82rem;">Pool Settings (Name, Delete Pool)</a>
-</p>
+<a class="manage-link" href="{{ url_for('pool_settings', pool_id=pool.id) }}">Pool name, description and delete &rarr;</a>
+{% endif %}{# is_manager #}
 
 </div>{# end tab-pool #}
 
@@ -559,12 +558,48 @@
 {% block scripts %}
 <script>
 function switchTab(tabId) {
+    var tabBtn = document.querySelector('[data-tab="' + tabId + '"]');
+    if (!tabBtn) return;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-    document.querySelector('[data-tab="' + tabId + '"]').classList.add('active');
+    tabBtn.classList.add('active');
     document.getElementById(tabId).classList.add('active');
     history.replaceState(null, '', '#' + tabId);
 }
+
+// ---- Manage: odds and multiplier autosave ----
+document.querySelectorAll('.quick-row').forEach(function(row) {
+    var card = row.closest('.admin-match-card'), note = card.querySelector('.quick-saved'), timer;
+    function save(field, value, input) {
+        var body = {}; body[field] = value;
+        note.textContent = 'Saving…'; note.className = 'quick-saved';
+        fetch('/pool/' + POOL_ID + '/match/' + row.dataset.quick + '/quick', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        }).then(function(r) { return r.json().then(function(j) { if (!r.ok || !j.ok) throw new Error(j.error || 'Could not save.'); return j; }); })
+        .then(function(j) {
+            if (input) input.classList.remove('invalid');
+            if (field !== 'multiplier' && input && j[field]) input.value = j[field].toFixed(2);
+            note.textContent = 'Saved'; note.className = 'quick-saved ok';
+            clearTimeout(timer); timer = setTimeout(function() { note.textContent = ''; }, 1800);
+        }).catch(function(err) {
+            if (input) input.classList.add('invalid');
+            note.textContent = 'Not saved'; note.className = 'quick-saved bad';
+            toast(err.message, 'error');
+        });
+    }
+    row.querySelectorAll('input[type=text]').forEach(function(input) {
+        var last = input.value;
+        input.addEventListener('change', function() { if (input.value !== last) { last = input.value; save(input.dataset.field, input.value, input); } });
+    });
+    row.querySelectorAll('[data-step]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            var input = row.querySelector('[data-field=multiplier]');
+            var next = Math.min(10, Math.max(1, (parseInt(input.value, 10) || 1) + parseInt(btn.dataset.step, 10)));
+            if (String(next) === input.value) return;
+            input.value = next; save('multiplier', next, null);
+        });
+    });
+});
 
 function toggleAdminCard(header) {
     const card = header.closest('.admin-match-card');
