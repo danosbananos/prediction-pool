@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 
 {% block title %}Join {{ pool.name }}{% endblock %}
+{% block og %}
+    <meta property="og:title" content="{{ pool.name }} · Prediction Pool">
+    <meta property="og:description" content="{% if pool.status == 'open' %}{{ pool.matches|length }} fights. Pick the winners, call the knockouts and try to beat the bookies. Picks are open.{% elif pool.status == 'locked' %}Fight night is live. Follow the standings fight by fight.{% else %}Final standings are in.{% endif %}">
+{% endblock %}
 {% block header %}Join Pool{% endblock %}
 {% block subheader %}{{ pool.name }}{% endblock %}
 
