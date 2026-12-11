@@ -884,6 +884,7 @@ def pool_view(pool_id):
                            manager_name=pool_manager_name(pool),
                            can_result=bool(me or session.get(f'creator_{pool.id}')),
                            state_version=pool_state_version(pool),
+                           odds_api=bool(os.environ.get('ODDS_API_KEY')),
                            has_season=bool(pool.status != 'open' and season_pool_ids(pool)),
                            boost_factor=BOOST_FACTOR, method_bonus=METHOD_BONUS,
                            round_bonus=ROUND_BONUS, max_rounds=MAX_ROUNDS)
@@ -1332,6 +1333,54 @@ def add_match(pool_id):
     return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
 
 
+MANAGER_ONLY_ENDPOINTS = {
+    'add_match', 'delete_match', 'edit_match', 'quick_edit_match', 'update_fighter_data',
+    'refetch_fighter_data_route', 'fetch_all_fighter_data', 'update_odds', 'refetch_odds',
+    'upload_csv', 'edit_pool', 'pool_settings',
+}
+
+
+@app.before_request
+def _manage_guard():
+    """Editing the card is for the pool's creator (legacy pools without a creator stay open)."""
+    if request.endpoint not in MANAGER_ONLY_ENDPOINTS:
+        return None
+    pool = get_pool_or_404((request.view_args or {}).get('pool_id'))
+    if is_pool_manager(pool, current_participant(pool.id)):
+        return None
+    if request.endpoint == 'quick_edit_match':
+        return jsonify({'ok': False, 'error': f'Only {pool_manager_name(pool)} can change the card.'}), 403
+    flash(f'Only {pool_manager_name(pool)} can change the card.', 'error')
+    return redirect(url_for('pool_view', pool_id=pool.id))
+
+
+@app.route('/pool/<pool_id>/match/<int:match_id>/quick', methods=['POST'])
+def quick_edit_match(pool_id, match_id):
+    """Autosave odds and multiplier from the Manage list."""
+    match = db.session.get(Match, match_id)
+    if not match or match.pool_id != pool_id:
+        return jsonify({'ok': False, 'error': 'Unknown fight.'}), 404
+    data = request.get_json(silent=True) or {}
+    for key in ('odds_a', 'odds_b'):
+        if key in data:
+            raw = str(data.get(key) or '').strip()
+            value = parse_odds(raw)
+            if raw and value is None:
+                return jsonify({'ok': False, 'error': 'Odds look like 1.50 or 2,80.'}), 400
+            setattr(match, key, value)
+    if 'odds_a' in data or 'odds_b' in data:
+        has_odds = bool(match.odds_a or match.odds_b)
+        match.odds_source = 'Manual' if has_odds else None
+        match.odds_fetched_at = datetime.utcnow() if has_odds else None
+    if 'multiplier' in data:
+        try:
+            match.multiplier = min(10, max(1, int(data.get('multiplier'))))
+        except (TypeError, ValueError):
+            return jsonify({'ok': False, 'error': 'Multiplier is a number from 1 to 10.'}), 400
+    db.session.commit()
+    return jsonify({'ok': True, 'odds_a': match.odds_a, 'odds_b': match.odds_b, 'multiplier': match.multiplier})
+
+
 @app.route('/pool/<pool_id>/match/<int:match_id>/delete', methods=['POST'])
 def delete_match(pool_id, match_id):
     pool = get_pool_or_404(pool_id)
@@ -1381,15 +1430,16 @@ def edit_match(pool_id, match_id):
     if b and b != match.participant_b:
         match.participant_b = b
         names_changed = True
-    try:
-        match.multiplier = max(1, int(multiplier))
-    except ValueError:
-        pass
+    if 'multiplier' in request.form:
+        try:
+            match.multiplier = max(1, int(multiplier))
+        except ValueError:
+            pass
 
-    # Handle odds fields (inline editing from Pool tab)
+    # Odds are only touched when the form carries them (they have their own quick editor)
     odds_a = request.form.get('odds_a', '').strip().replace(',', '.')
     odds_b = request.form.get('odds_b', '').strip().replace(',', '.')
-    if odds_a is not None or odds_b is not None:
+    if 'odds_a' in request.form or 'odds_b' in request.form:
         try:
             match.odds_a = round(float(odds_a), 2) if odds_a else None
         except ValueError:

@@ -27,28 +27,33 @@
     <div id="events-list" class="home-events"></div>
 </div>
 
-<div class="card" {% if not recent_pools %}style="margin-top: 1.5rem;"{% endif %}>
-    <div class="section-title" style="margin-top: 0;">Create a New Pool</div>
+<details class="card home-more"{% if not recent_pools %} style="margin-top: 1.5rem;"{% endif %} id="manual-create">
+    <summary>Start an empty pool</summary>
     <form method="post" action="{{ url_for('create_pool') }}">
-        <label for="pool-name">Pool Name</label>
+        <label for="pool-name">Pool name</label>
         <input type="text" name="name" id="pool-name" placeholder="e.g. Glory Heavyweight Finals 2026" required autocomplete="off">
-        <button type="submit" class="btn btn-primary btn-full mt-2">Create Pool</button>
+        <button type="submit" class="btn btn-primary btn-full mt-2">Create pool</button>
     </form>
-</div>
+</details>
 
-<div class="card">
-    <div class="section-title" style="margin-top: 0;">Join an Existing Pool</div>
-    <p style="margin-bottom: 0.75rem;"><small class="muted">Paste the pool link you received from a friend, or enter the pool code.</small></p>
+<details class="card home-more">
+    <summary>Join with a link or code</summary>
     <form onsubmit="goToPool(event)">
-        <label for="pool-link">Pool Link or Code</label>
-        <input type="text" id="pool-link" placeholder="Pool link or code" required>
-        <button type="submit" class="btn btn-secondary btn-full mt-2">Go to Pool</button>
+        <label for="pool-link">Pool link or code</label>
+        <input type="text" id="pool-link" placeholder="Paste the link from your friend" required>
+        <button type="submit" class="btn btn-secondary btn-full mt-2">Go to pool</button>
     </form>
-</div>
+</details>
 {% endblock %}
 
 {% block scripts %}
 <style>
+    .home-more summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-family: var(--font-condensed); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; font-size: 0.85rem; color: var(--text-muted); list-style: none; }
+    .home-more summary::-webkit-details-marker { display: none; }
+    .home-more summary::after { content: '+'; font-size: 1.2rem; color: var(--text-dim); }
+    .home-more[open] summary::after { content: '\2212'; }
+    .home-more { padding-top: 0.4rem; padding-bottom: 0.4rem; }
+    .home-more[open] { padding-bottom: 1rem; }
     .home-events { display: flex; flex-direction: column; gap: 0.5rem; }
     .home-event { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; width: 100%; text-align: left;
         padding: 0.8rem 0.9rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; color: var(--text); cursor: pointer; font: inherit; min-height: 56px; }
@@ -60,7 +65,7 @@
 <script>
 fetch('/api/glory/events').then(function(r) { return r.json(); }).then(function(j) {
     var events = (j.events || []).filter(function(e) { return e.upcoming; }).slice(0, 3);
-    if (!events.length) return;
+    if (!events.length) { document.getElementById('manual-create').open = true; return; }
     var list = document.getElementById('events-list');
     events.forEach(function(e) {
         var form = document.createElement('form');
@@ -84,7 +89,7 @@ fetch('/api/glory/events').then(function(r) { return r.json(); }).then(function(
     card.hidden = false;
     var next = card.nextElementSibling;
     if (next && card.style.marginTop) next.style.marginTop = '';
-}).catch(function() {});
+}).catch(function() { document.getElementById('manual-create').open = true; });
 
 function goToPool(e) {
     e.preventDefault();

@@ -1619,6 +1619,46 @@
         .bracket-card { display: flex; align-items: center; gap: 0.7rem; padding: 0.75rem 0.9rem; margin-bottom: 0.8rem; border: 1px solid var(--gold); border-radius: 12px; background: rgba(245, 197, 66, 0.07); }
         .bracket-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
         .bracket-text strong { font-family: var(--font-condensed); font-size: 1.1rem; }
+        /* ---- Calmer layout (UX pass) ---- */
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        .mycard { position: sticky; top: 0; z-index: 20; padding: 0.55rem 0.8rem calc(0.55rem + 2px); gap: 0.45rem; border-radius: 0 0 12px 12px; margin: 0 0 1rem; box-shadow: 0 8px 18px rgba(0,0,0,.45); }
+        .mycard-line { display: flex; align-items: center; gap: 0.9rem; font-size: 0.85rem; color: var(--text-muted); white-space: nowrap; }
+        .mycard-line strong { color: var(--text); font-variant-numeric: tabular-nums; }
+        .mycard-line strong.gold { color: var(--gold); }
+        .mycard-line .mycard-boost { margin-left: auto; }
+        .mycard .progress { height: 4px; }
+        .standings-compact { flex-direction: row; flex-wrap: wrap; gap: 6px 8px; }
+        .standings-compact .standing-row { padding: 0.3rem 0.7rem 0.3rem 0.3rem; border-radius: 999px; gap: 0.45rem; min-height: 0; width: auto; }
+        .standings-compact .avatar { width: 26px; height: 26px; font-size: 0.8rem; }
+        .standings-compact .avatar-ring { padding: 0; border: 0; }
+        .standings-compact .standing-name { flex-direction: row; align-items: baseline; gap: 0.4rem; font-size: 0.9rem; flex: none; }
+        .standings-compact .standing-name small { font-size: 0.75rem; }
+        .standings-compact .done-check { margin-left: 0.1rem; }
+        .howto { background: none; border: 0; margin: -0.3rem 0 0.7rem; }
+        .howto summary { padding: 0; min-height: 32px; display: inline-flex; align-items: center; color: var(--text-muted); cursor: pointer; }
+        .howto[open] { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.2rem 0.9rem 0; margin-bottom: 1rem; }
+        .howto ul { padding-left: 1.1rem; padding-right: 0; }
+        .fight.has-result details.result-entry { border-top: 0; margin-top: -0.3rem; }
+        .fight.has-result details.result-entry:not([open]) summary { min-height: 32px; padding-top: 0; padding-bottom: 0.5rem; font-size: 0.68rem; color: var(--text-dim); }
+        .result-walkout { padding: 0 0.8rem 0.8rem; margin: 0; }
+        .manage-hint { color: var(--text-muted); font-size: 0.82rem; margin: -0.2rem 0 0.8rem; }
+        .quick-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.6rem; padding: 0 0.9rem 0.8rem; align-items: end; }
+        .quick-field { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; min-width: 0; }
+        .quick-field .kicker { font-size: 0.66rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .quick-field input[type=text] { margin: 0; min-height: 44px; font-variant-numeric: tabular-nums; }
+        .quick-field input.invalid { border-color: var(--crimson); }
+        .quick-saved { font-family: var(--font-condensed); font-weight: 700; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; }
+        .quick-saved.ok { color: var(--lime); }
+        .quick-saved.bad { color: var(--crimson); }
+        .stepper { display: flex; align-items: stretch; border: 1px solid var(--border-light); border-radius: 8px; overflow: hidden; min-height: 44px; }
+        .stepper button { width: 38px; background: var(--bg-surface); color: var(--text); border: 0; font-size: 1.15rem; cursor: pointer; }
+        .stepper input { width: 34px; text-align: center; border: 0; margin: 0; padding: 0; background: transparent; color: var(--gold); font-weight: 700; -moz-appearance: textfield; }
+        .stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        .fighter-details { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.2rem; }
+        .fighter-details summary, .manage-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text-muted); font-family: var(--font-condensed); font-weight: 700; font-size: 0.78rem; letter-spacing: 0.1em; text-transform: uppercase; }
+        .admin-actions-split { justify-content: space-between; margin-top: 0.9rem; }
+        .manage-more { margin-top: 1.2rem; }
+        .manage-link { display: block; margin: 1rem 0 0; padding: 0.6rem 0; min-height: 44px; color: var(--text-muted); font-family: var(--font-condensed); font-weight: 700; font-size: 0.78rem; letter-spacing: 0.1em; text-transform: uppercase; }
         .late-note { color: var(--text-muted); font-size: 0.8rem; flex: 1; }
         .suggestion { display: flex; align-items: center; gap: 0.7rem; padding: 0.65rem 0.8rem; border-top: 1px solid var(--border); background: rgba(198, 255, 61, 0.07); }
         .suggestion[hidden] { display: none; }
