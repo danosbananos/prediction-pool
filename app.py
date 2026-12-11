@@ -4,7 +4,7 @@ import csv
 import uuid
 import secrets
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 from flask import (
@@ -122,6 +122,19 @@ ROUND_BONUS = 3   # correct winner by KO/TKO + correct round
 MAX_ROUNDS = 5
 METHOD_LABELS = {'ko': 'KO/TKO', 'dec': 'Decision'}
 
+def _parse_utc(value):
+    """ISO time string (UTC) -> naive UTC datetime, or None."""
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if t.tzinfo is not None:
+        t = t.astimezone(timezone.utc).replace(tzinfo=None)
+    return t
+
+
 class Pool(db.Model):
     id = db.Column(db.String(12), primary_key=True, default=lambda: uuid.uuid4().hex[:12])
     name = db.Column(db.String(200), nullable=False)
@@ -134,6 +147,26 @@ class Pool(db.Model):
     # Glory event this pool was built from (enables card import and result suggestions)
     glory_event_id = db.Column(db.Integer, nullable=True)
     event_starts_at = db.Column(db.String(40), nullable=True)  # ISO, UTC
+    auto_lock = db.Column(db.Integer, nullable=True)   # NULL = on when a start time is known, 0 = off, 1 = on
+    lock_at = db.Column(db.String(40), nullable=True)  # ISO, UTC; NULL = the event's start time
+
+    @property
+    def lock_time(self):
+        """When an open pool locks itself (naive UTC datetime), or None."""
+        if self.status != 'open' or self.auto_lock == 0:
+            return None
+        return _parse_utc(self.lock_at or self.event_starts_at)
+
+    @property
+    def lock_time_iso(self):
+        t = self.lock_time
+        return t.strftime('%Y-%m-%dT%H:%M:%SZ') if t else ''
+
+    @property
+    def planned_lock_iso(self):
+        """The lock time shown in Manage, also while the switch is off."""
+        t = _parse_utc(self.lock_at or self.event_starts_at)
+        return t.strftime('%Y-%m-%dT%H:%M:%SZ') if t else ''
     matches = db.relationship('Match', backref='pool', cascade='all, delete-orphan',
                               order_by='Match.order')
     participants = db.relationship('Participant', backref='pool', cascade='all, delete-orphan')
@@ -454,7 +487,26 @@ def get_pool_or_404(pool_id):
     ])
     if not pool:
         abort(404)
+    _auto_lock(pool)
     return pool
+
+
+def _auto_lock(pool):
+    """Lock an open pool once its lock time has passed. Runs on any request that loads the pool,
+    so no scheduler is needed; the UPDATE makes sure only one request does it."""
+    t = pool.lock_time
+    if not t or datetime.utcnow() < t:
+        return
+    try:
+        done = Pool.query.filter_by(id=pool.id, status='open').update({'status': 'locked', 'auto_lock': 0})
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return
+    pool.status = 'locked'
+    pool.auto_lock = 0
+    if done:
+        notify_pool(pool, f'{pool.name}: picks are locked', 'Fight night is on. Picks unlock fight by fight.')
 
 
 def fetch_fighter_data(match, skip_a=False, skip_b=False):
@@ -681,7 +733,7 @@ def card_stats(pool, participant):
 
 def pool_state_version(pool):
     """Cheap fingerprint of everything that should make open pages refresh."""
-    parts = [pool.status, pool.name, str(len(pool.participants))]
+    parts = [pool.status, pool.name, str(len(pool.participants)), pool.lock_time_iso]
     for m in pool.matches:
         parts.append(f"{m.id}:{m.result or '-'}:{m.result_method or '-'}:{m.result_round or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
                      f"{m.multiplier}:{m.participant_a}:{m.participant_b}:{len(m.predictions)}")
@@ -1249,8 +1301,8 @@ def save_predictions(pool_id):
 
 @app.route('/pool/<pool_id>/settings')
 def pool_settings(pool_id):
-    pool = get_pool_or_404(pool_id)
-    return render_template('settings.html', pool=pool)
+    # Pool name, note and delete now live in the Manage tab.
+    return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
 
 
 @app.route('/pool/<pool_id>/match/add', methods=['POST'])
@@ -1336,7 +1388,7 @@ def add_match(pool_id):
 MANAGER_ONLY_ENDPOINTS = {
     'add_match', 'delete_match', 'edit_match', 'quick_edit_match', 'update_fighter_data',
     'refetch_fighter_data_route', 'fetch_all_fighter_data', 'update_odds', 'refetch_odds',
-    'upload_csv', 'edit_pool', 'pool_settings',
+    'upload_csv', 'edit_pool', 'set_auto_lock',
 }
 
 
@@ -1348,7 +1400,7 @@ def _manage_guard():
     pool = get_pool_or_404((request.view_args or {}).get('pool_id'))
     if is_pool_manager(pool, current_participant(pool.id)):
         return None
-    if request.endpoint == 'quick_edit_match':
+    if request.endpoint in ('quick_edit_match', 'set_auto_lock') or request.is_json:
         return jsonify({'ok': False, 'error': f'Only {pool_manager_name(pool)} can change the card.'}), 403
     flash(f'Only {pool_manager_name(pool)} can change the card.', 'error')
     return redirect(url_for('pool_view', pool_id=pool.id))
@@ -1773,6 +1825,9 @@ def upload_csv(pool_id):
 def _link_pool_to_event(pool, event):
     pool.glory_event_id = event['id']
     pool.event_starts_at = event.get('starts_at')
+    started = _parse_utc(pool.event_starts_at)
+    if pool.auto_lock is None and started and started <= datetime.utcnow():
+        pool.auto_lock = 0   # a card that has already started: never lock by surprise
     if not pool.description:
         place = ', '.join(x for x in (event.get('venue'), event.get('city')) if x)
         pool.description = ' · '.join(x for x in (event.get('date_label'), place) if x)
@@ -2049,6 +2104,10 @@ def reopen_pool(pool_id):
         return denied
     # finished -> locked (fix a result); locked -> open (change picks)
     pool.status = 'locked' if pool.status == 'finished' else 'open'
+    if pool.status == 'open':
+        planned = _parse_utc(pool.lock_at or pool.event_starts_at)
+        if planned and planned <= datetime.utcnow():
+            pool.auto_lock = 0   # the planned time has passed: stay open until locked by hand
     db.session.commit()
     if pool.status == 'open':
         flash('Pool reopened. Picks can be changed again.', 'success')
@@ -2208,6 +2267,17 @@ def delete_pool(pool_id):
 @app.route('/pool/<pool_id>/edit', methods=['POST'])
 def edit_pool(pool_id):
     pool = get_pool_or_404(pool_id)
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        if 'name' in data:
+            name = str(data.get('name') or '').strip()[:200]
+            if not name:
+                return jsonify({'ok': False, 'error': 'The pool needs a name.'}), 400
+            pool.name = name
+        if 'description' in data:
+            pool.description = str(data.get('description') or '').strip()[:500]
+        db.session.commit()
+        return jsonify({'ok': True, 'name': pool.name, 'description': pool.description or ''})
     name = request.form.get('name', '').strip()
     description = request.form.get('description', '').strip()
     if name:
@@ -2215,7 +2285,29 @@ def edit_pool(pool_id):
     pool.description = description
     db.session.commit()
     flash('Pool updated.', 'success')
-    return redirect(url_for('pool_settings', pool_id=pool_id))
+    return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
+
+
+@app.route('/pool/<pool_id>/autolock', methods=['POST'])
+def set_auto_lock(pool_id):
+    """Manage tab: switch the automatic lock on or off, or move its time (JSON, saves as you change it)."""
+    pool = get_pool_or_404(pool_id)
+    data = request.get_json(silent=True) or {}
+    if 'at' in data:
+        t = _parse_utc(data.get('at'))
+        if not t:
+            return jsonify({'ok': False, 'error': 'Pick a date and time.'}), 400
+        pool.lock_at = t.strftime('%Y-%m-%dT%H:%M:%SZ')
+    if 'on' in data:
+        if data.get('on') and not (pool.lock_at or pool.event_starts_at):
+            return jsonify({'ok': False, 'error': 'Set a time first.'}), 400
+        pool.auto_lock = 1 if data.get('on') else 0
+    db.session.commit()
+    if pool.status == 'open' and pool.lock_time and pool.lock_time <= datetime.utcnow():
+        pool.auto_lock = 0
+        db.session.commit()
+        return jsonify({'ok': False, 'error': 'That time has passed. Pick a later time, or lock now.'}), 400
+    return jsonify({'ok': True, 'on': pool.lock_time is not None, 'at': pool.planned_lock_iso})
 
 
 # ---------------------------------------------------------------------------
@@ -2565,6 +2657,8 @@ with app.app_context():
     _ensure_column('match', 'result_round', 'INTEGER')
     _ensure_column('pool', 'glory_event_id', 'INTEGER')
     _ensure_column('pool', 'event_starts_at', 'VARCHAR(40)')
+    _ensure_column('pool', 'auto_lock', 'INTEGER')
+    _ensure_column('pool', 'lock_at', 'VARCHAR(40)')
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')

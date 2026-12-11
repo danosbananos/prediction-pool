@@ -36,6 +36,8 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Performance:** gunicorn runs `--preload --workers 2 --threads 8` (Procfile, nixpacks.toml and railway.json) so one slow request never blocks the rest. `get_pool_or_404()` eager-loads fights, players and picks (about 5 queries per page). Sessions use `expire_on_commit=False`. Every response has a `Server-Timing` header (total ms, DB ms, query count) and requests over 400 ms are logged as `SLOW`.
 - **Season table:** `/pool/<id>/season` adds up every pool that shares at least two display names with this pool (there are no accounts). Guests who are not in the current pool are left out.
 - **Managing a pool:** the Manage tab is only shown to the pool creator (`_manage_guard()` blocks the card-editing routes for everyone else; legacy pools without a creator stay open). Odds and multiplier save as you type via `POST /pool/<id>/match/<mid>/quick` (JSON); the per-fight form only holds names and fighter details. Walkout is a big button on the up-next fight only; other fights have it inside 'Walkout or result'.
+- **Pool page states:** while open, fights are `.fight.compact` (short corners with the photo; method, round and boost open after a pick via the `.how-btn`). While locked, the list is `.fight-list.live`: the up-next fight is the 'Now' card on top with walkout and the result form inline, the rest are `.fight.slim`, reordered with CSS `order` (Now, Done, Still to come) so the DOM stays in card order.
+- **Auto-lock:** `Pool.auto_lock` (NULL = on when a start time is known, 0 = off) and `Pool.lock_at` (default: the event's `starts_at`). `_auto_lock()` runs in `get_pool_or_404()`, so the first request after the time locks the pool (no scheduler). Everyone sees a countdown; the creator changes it in Manage (`POST /pool/<id>/autolock`). Pool name, note and delete are in Manage too (`/pool/<id>/settings` redirects there).
 - **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
 
 ## File Structure
@@ -51,7 +53,6 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 | `migrate_to_pg.py` | One-time SQLite -> PostgreSQL migration script |
 | `templates/base.html` | Layout + all CSS + toast notification system |
 | `templates/pool.html` | Main pool view: match cards, predictions, leaderboard |
-| `templates/settings.html` | Pool admin: add/edit/delete matches, CSV upload, odds, fighter data |
 | `templates/fighters_settings.html` | Global settings: fighter database browser, search, add/edit fighters |
 | `templates/fighter_edit.html` | Add/edit individual fighter |
 | `templates/home.html` | Homepage: create pool |
