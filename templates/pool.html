@@ -32,7 +32,7 @@
     {% set cls %}corner corner-{{ side }}{% if picked %} picked{% endif %}{% if match.result == side %} winner{% elif match.result %} loser{% endif %}{% endset %}
     {% if interactive %}<button type="button" class="{{ cls }}" data-pick="{{ side }}" aria-pressed="{{ 'true' if picked else 'false' }}">
     {% else %}<div class="{{ cls }}" {% if not me and pool.status == 'open' %}onclick="showSignInToast()"{% endif %}>{% endif %}
-        {% if img %}<img src="{{ img }}" alt="" class="corner-photo" loading="lazy" onerror="this.remove()">{% endif %}
+        {% if img %}<img src="{{ img|thumb }}" alt="" class="corner-photo" loading="lazy" onerror="this.remove()">{% endif %}
         <span class="corner-name">{{ name }}</span>
         <span class="corner-meta">{{ flag or '' }} {{ record or '' }}</span>
         {% if odds %}<span class="corner-odds">{{ '%.2f'|format(odds) }}</span>{% endif %}

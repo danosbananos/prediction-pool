@@ -370,6 +370,14 @@ class AppSetting(db.Model):
     value = db.Column(db.Text, nullable=False)
 
 
+class FighterThumb(db.Model):
+    """A small copy of a fighter photo. Glory's originals are 1-2 MB each; phones get these instead."""
+    key = db.Column(db.String(40), primary_key=True)   # sha1 of the original URL
+    url = db.Column(db.Text, nullable=False)
+    data = db.Column(db.LargeBinary, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class PushSubscription(db.Model):
     """A browser that asked for fight alerts, for one participant."""
     id = db.Column(db.Integer, primary_key=True)
@@ -897,6 +905,10 @@ def create_pool():
 @app.route('/pool/<pool_id>')
 def pool_view(pool_id):
     pool = get_pool_or_404(pool_id)
+    try:
+        warm_thumbs(pool)
+    except Exception:
+        db.session.rollback()
     me = current_participant(pool_id)
 
     # Track this pool in the session for "recent pools" on home page
@@ -2478,6 +2490,115 @@ def fighter_delete(fighter_id):
 # ---------------------------------------------------------------------------
 # Routes — Installable web app (Add to Home Screen)
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Fighter photos — small copies
+# ---------------------------------------------------------------------------
+
+THUMB_HOSTS = {'glory.pinkyellow.network'}
+THUMB_SIZE = (560, 840)
+THUMB_MAX_BYTES = 12 * 1024 * 1024
+_thumbs_warming = set()
+
+
+def _thumb_key(url):
+    import hashlib
+    return hashlib.sha1(url.encode('utf-8')).hexdigest()
+
+
+def _thumbable(url):
+    from urllib.parse import urlparse
+    try:
+        parts = urlparse(url or '')
+    except ValueError:
+        return False
+    return parts.scheme == 'https' and parts.hostname in THUMB_HOSTS and not parts.port
+
+
+@app.template_filter('thumb')
+def thumb_filter(url):
+    """Photo URL for a fight card: our small copy when we can make one, else the original."""
+    if _thumbable(url):
+        return url_for('fighter_thumb', u=url)
+    return url
+
+
+def _make_thumb(url):
+    """Download a photo and shrink it. Returns WebP bytes, or None when anything goes wrong."""
+    import io
+    import urllib.request
+    try:
+        from PIL import Image
+        req = urllib.request.Request(url, headers={'User-Agent': 'prediction-pool/1.0'})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read(THUMB_MAX_BYTES + 1)
+        if len(raw) > THUMB_MAX_BYTES:
+            return None
+        img = Image.open(io.BytesIO(raw))
+        img = img.convert('RGBA' if img.mode in ('RGBA', 'LA', 'P') else 'RGB')
+        img.thumbnail(THUMB_SIZE)
+        out = io.BytesIO()
+        img.save(out, 'WEBP', quality=78, method=4)
+        return out.getvalue()
+    except Exception as exc:
+        app.logger.warning('Could not shrink photo %s: %s', url, exc)
+        return None
+
+
+def _store_thumb(url):
+    """Make and save the small copy if it is not there yet. Returns its bytes or None."""
+    key = _thumb_key(url)
+    row = db.session.get(FighterThumb, key)
+    if row:
+        return row.data
+    data = _make_thumb(url)
+    if not data:
+        return None
+    try:
+        db.session.add(FighterThumb(key=key, url=url, data=data))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()   # another request saved it first
+    return data
+
+
+def warm_thumbs(pool):
+    """Prepare the small photos of a pool in the background, so the first phone does not wait."""
+    urls = {u for m in pool.matches for u in (m.fighter_a_image, m.fighter_b_image) if _thumbable(u)}
+    urls -= _thumbs_warming
+    if not urls:
+        return
+    have = {k for (k,) in db.session.query(FighterThumb.key).filter(
+        FighterThumb.key.in_([_thumb_key(u) for u in urls])).all()}
+    todo = [u for u in urls if _thumb_key(u) not in have]
+    _thumbs_warming.update(urls)
+    if not todo:
+        return
+
+    def work():
+        with app.app_context():
+            for u in todo:
+                try:
+                    _store_thumb(u)
+                except Exception:
+                    db.session.rollback()
+            db.session.remove()
+    import threading
+    threading.Thread(target=work, daemon=True).start()
+
+
+@app.route('/thumb')
+def fighter_thumb():
+    url = request.args.get('u', '')
+    if not _thumbable(url):
+        abort(404)
+    data = _store_thumb(url)
+    if not data:
+        return redirect(url)   # fall back to the original photo
+    resp = Response(data, mimetype='image/webp')
+    resp.headers['Cache-Control'] = 'public, max-age=2592000, immutable'
+    return resp
+
 
 @app.route('/sw.js')
 def service_worker():
