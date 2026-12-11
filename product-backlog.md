@@ -6,12 +6,6 @@
 
 Pick a lane — items within each group are independent and can be done in any order.
 
-### Bugs
-
-| Item | Description |
-|------|-------------|
-| **Sign-in toast hard to read** | The "Sign in or join the pool" toast (shown when unauthenticated user taps a fighter card) has a transparent background — text is difficult to read. Should use the same opaque reddish style as other flash notifications. |
-
 ### UX & gameplay improvements (medium effort)
 
 | Item | Description |
@@ -262,6 +256,21 @@ Implementation: `body.theme-olympics`, `body.theme-glory` CSS classes with CSS v
 ---
 
 ## Completed
+
+### Fight Night 2.0, round 1 ✅ DONE (December 2026)
+- "Main Event Broadcast" look: red/blue corner fight cards, gold VS slash, Anton headlines
+- Picks autosave on tap; other people's picks stay hidden until a fight "walks out" (or gets a result)
+- Lock of the Night: one boost per card that doubles a pick
+- The Bookies: ghost player that always picks the favourite, shown in standings and on your card
+- Live standings: pages refresh themselves when something changes, with result splash and rank animation
+- Results and walkouts by anyone signed in to the pool, on the fight cards; lock/reopen/finish/delete only for the pool's creator (legacy pools: anyone)
+- Installable (web app manifest + icons), stays signed in for a year
+- Fixed: sign-in toast unreadable, pick counts visible before lock, SQLAlchemy 2.1 driver default would break Postgres
+
+### Next up (round 2)
+- Method (+2) and round (+3) bonus picks
+- Fight Night Wrapped recap + poster share card, link previews for WhatsApp
+- Season table across events
 
 ### Settings UX overhaul ✅ DONE (76798aa)
 - Two-tab layout on pool page (My Predictions + Pool)

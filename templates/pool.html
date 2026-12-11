@@ -2,10 +2,7 @@
 
 {% block title %}{{ pool.name }}{% endblock %}
 {% block header %}{{ pool.name }}{% endblock %}
-{% block subheader %}
-    <span class="status-badge status-{{ pool.status }}">{{ pool.status }}</span>
-    {% if pool.description %}<br>{{ pool.description }}{% endif %}
-{% endblock %}
+{% block subheader %}{% if pool.description %}{{ pool.description }}{% endif %}{% endblock %}
 
 {% block user_bar %}
 {% if me %}
@@ -20,233 +17,258 @@
 
 {% block content %}
 
-{# --- Share link --- #}
-<div class="pool-link-box">
-    <input type="text" id="pool-url" value="{{ request.url_root }}pool/{{ pool.id }}" readonly onclick="this.select()">
-    <button class="btn btn-outline btn-sm" onclick="copyLink()">Copy</button>
+{# ---- Macros ------------------------------------------------------- #}
+{% macro corner(match, side, my_pred, interactive) %}
+    {% set name = match.participant_a if side == 'a' else match.participant_b %}
+    {% set img = match.fighter_a_image if side == 'a' else match.fighter_b_image %}
+    {% set flag = match.fighter_a_flag if side == 'a' else match.fighter_b_flag %}
+    {% set record = match.fighter_a_record if side == 'a' else match.fighter_b_record %}
+    {% set odds = match.odds_a if side == 'a' else match.odds_b %}
+    {% set picked = my_pred and my_pred.pick == side %}
+    {% set cls %}corner corner-{{ side }}{% if picked %} picked{% endif %}{% if match.result == side %} winner{% elif match.result %} loser{% endif %}{% endset %}
+    {% if interactive %}<button type="button" class="{{ cls }}" data-pick="{{ side }}" aria-pressed="{{ 'true' if picked else 'false' }}">
+    {% else %}<div class="{{ cls }}" {% if not me and pool.status == 'open' %}onclick="showSignInToast()"{% endif %}>{% endif %}
+        {% if img %}<img src="{{ img }}" alt="" class="corner-photo" loading="lazy" onerror="this.remove()">{% endif %}
+        <span class="corner-label">{{ 'Red corner' if side == 'a' else 'Blue corner' }}</span>
+        <span class="corner-name">{{ name }}</span>
+        <span class="corner-meta">{{ flag or '' }} {{ record or '' }}</span>
+        {% if odds %}<span class="corner-odds">{{ '%.2f'|format(odds) }}</span>{% endif %}
+        <span class="stamp">{% if match.result == side %}Winner{% else %}Your pick{% endif %}</span>
+    {% if interactive %}</button>{% else %}</div>{% endif %}
+{% endmacro %}
+
+{% macro avatar(row, small=False) %}
+<span class="avatar{% if small %} avatar-sm{% endif %}{% if row.is_bookies %} avatar-bookies{% endif %}" style="background: {{ row.color }}">{{ row.initial }}</span>
+{% endmacro %}
+
+{# ---- Status strip -------------------------------------------------- #}
+<div class="event-strip">
+    {% if pool.status == 'open' %}
+        <span class="chip chip-open">Picks open</span>
+        <span class="event-strip-text">{{ pool.matches|length }} fight{{ '' if pool.matches|length == 1 else 's' }} · picks stay hidden</span>
+    {% elif pool.status == 'locked' %}
+        <span class="chip chip-live"><span class="live-dot"></span>Live</span>
+        <span class="event-strip-text">{{ results_done }} of {{ pool.matches|length }} fights done</span>
+    {% else %}
+        <span class="chip chip-final">Final</span>
+        <span class="event-strip-text">{{ pool.matches|length }} fights · all results in</span>
+    {% endif %}
+    <button type="button" class="share-btn" onclick="sharePool()" aria-label="Share pool link">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4M12 2v13"/></svg>
+        <span id="share-label">Invite</span>
+    </button>
 </div>
 
-{# --- Winner banner --- #}
-{% if pool.status == 'finished' and leaderboard %}
+{# ---- Winner banner -------------------------------------------------- #}
+{% if pool.status == 'finished' and winners %}
 <div class="winner-banner">
-    <div class="trophy">🏆</div>
-    <h2>{{ leaderboard[0].display_name }} wins!</h2>
-    <p>{{ leaderboard[0].score() }} pts</p>
+    <div class="winner-kicker">Winner{{ 's' if winners|length > 1 else '' }} of the night</div>
+    <h2>{% for w in winners %}{{ w.name }}{% if not loop.last %} &amp; {% endif %}{% endfor %}</h2>
+    <p>{{ winners[0].score }} pts</p>
 </div>
 {% endif %}
 
-{# --- Action bar --- #}
+{# ---- Join call to action --------------------------------------------- #}
 {% if not me %}
-<div class="actions-bar">
-    <a href="{{ url_for('join_pool', pool_id=pool.id) }}" class="btn btn-primary btn-sm">Join Pool</a>
-    <a href="{{ url_for('signin', pool_id=pool.id) }}" class="btn btn-outline btn-sm">Sign Back In</a>
+<div class="join-cta">
+    <div>
+        <div class="join-cta-title">{% if pool.status == 'open' %}Think you know fights?{% else %}Already in this pool?{% endif %}</div>
+        <div class="join-cta-sub">{% if pool.status == 'open' %}Join with a name and a 4-digit PIN.{% else %}Sign back in to see your card.{% endif %}</div>
+    </div>
+    <div class="join-cta-btns">
+        {% if pool.status == 'open' %}<a href="{{ url_for('join_pool', pool_id=pool.id) }}" class="btn btn-primary btn-sm">Join Pool</a>{% endif %}
+        <a href="{{ url_for('signin', pool_id=pool.id) }}" class="btn btn-outline btn-sm">Sign In</a>
+    </div>
 </div>
 {% endif %}
 
-{# --- Tab Bar --- #}
+{# ---- Tab Bar --------------------------------------------------------- #}
 <div class="tab-bar">
-    <button class="tab-btn active" data-tab="tab-predictions" onclick="switchTab('tab-predictions')">My Predictions</button>
-    <button class="tab-btn" data-tab="tab-pool" onclick="switchTab('tab-pool')">Pool</button>
+    <button class="tab-btn active" data-tab="tab-predictions" onclick="switchTab('tab-predictions')">Fight Night</button>
+    <button class="tab-btn" data-tab="tab-pool" onclick="switchTab('tab-pool')">Manage</button>
 </div>
 
 {# ================================================================== #}
-{# TAB 1 — MY PREDICTIONS                                             #}
+{# TAB 1 — FIGHT NIGHT                                                 #}
 {# ================================================================== #}
 <div id="tab-predictions" class="tab-panel active">
 
-{# --- Matches + Predictions --- #}
-{% if pool.matches %}
-<div class="section-title">Matches</div>
-
-{% if me and pool.status == 'open' %}
-<form method="post" action="{{ url_for('save_predictions', pool_id=pool.id) }}">
-{% endif %}
-
-{% for match in pool.matches %}
-<div class="match-card {% if match.result %}has-result{% endif %}">
-    <div class="match-header">
-        <span class="match-label">Match {{ loop.index }}</span>
-        <span class="match-points">×{{ match.multiplier }}</span>
+{# ---- Your card vs the bookies (while picks are open) ----------------- #}
+{% if me and pool.status == 'open' and pool.matches %}
+<div class="mycard" id="mycard">
+    <div class="mycard-head">
+        <span class="kicker">Your card</span>
+        <span class="kicker gold"><span id="stat-picked">{{ stats.picked }}</span> / {{ stats.total }} picked</span>
     </div>
-    <div class="fighters">
-        {% set my_pick = my_predictions.get(match.id) %}
-
-        {# Fighter A button #}
-        {% if me and pool.status == 'open' %}
-            <button type="button" class="fighter-btn {% if my_pick == 'a' %}selected{% endif %}"
-                    onclick="togglePick(this, '{{ match.id }}', 'a')">
-                <div class="fighter-cell">
-                    {% if match.fighter_a_image %}
-                        <img src="{{ match.fighter_a_image }}" alt="{{ match.participant_a }}" class="fighter-photo">
-                    {% endif %}
-                    <span>{{ match.fighter_a_flag or '' }} {{ match.participant_a }}</span>
-                    {% if match.odds_a %}
-                        <span class="odds-badge">{{ '%.2f'|format(match.odds_a) }}</span>
-                    {% endif %}
-                    {% if match.fighter_a_record %}
-                        <span class="fighter-meta"><span class="record">{{ match.fighter_a_record }}</span></span>
-                    {% endif %}
-                </div>
-            </button>
-        {% else %}
-            <div class="fighter-btn
-                {% if match.result == 'a' %}winner-highlight{% endif %}
-                {% if my_pick == 'a' and match.result == 'a' %}correct{% elif my_pick == 'a' and match.result and match.result != 'a' %}wrong{% elif my_pick == 'a' %}selected{% endif %}"
-                {% if not me and pool.status == 'open' %}onclick="showSignInToast()"{% endif %}>
-                <div class="fighter-cell">
-                    {% if match.fighter_a_image %}
-                        <img src="{{ match.fighter_a_image }}" alt="{{ match.participant_a }}" class="fighter-photo">
-                    {% endif %}
-                    <span>{{ match.fighter_a_flag or '' }} {{ match.participant_a }}</span>
-                    {% if match.odds_a %}
-                        <span class="odds-badge">{{ '%.2f'|format(match.odds_a) }}</span>
-                    {% endif %}
-                    {% if match.fighter_a_record %}
-                        <span class="fighter-meta"><span class="record">{{ match.fighter_a_record }}</span></span>
-                    {% endif %}
-                </div>
-            </div>
-        {% endif %}
-
-        <span class="vs">VS</span>
-
-        {# Fighter B button #}
-        {% if me and pool.status == 'open' %}
-            <button type="button" class="fighter-btn {% if my_pick == 'b' %}selected{% endif %}"
-                    onclick="togglePick(this, '{{ match.id }}', 'b')">
-                <div class="fighter-cell">
-                    {% if match.fighter_b_image %}
-                        <img src="{{ match.fighter_b_image }}" alt="{{ match.participant_b }}" class="fighter-photo">
-                    {% endif %}
-                    <span>{{ match.fighter_b_flag or '' }} {{ match.participant_b }}</span>
-                    {% if match.odds_b %}
-                        <span class="odds-badge">{{ '%.2f'|format(match.odds_b) }}</span>
-                    {% endif %}
-                    {% if match.fighter_b_record %}
-                        <span class="fighter-meta"><span class="record">{{ match.fighter_b_record }}</span></span>
-                    {% endif %}
-                </div>
-            </button>
-        {% else %}
-            <div class="fighter-btn
-                {% if match.result == 'b' %}winner-highlight{% endif %}
-                {% if my_pick == 'b' and match.result == 'b' %}correct{% elif my_pick == 'b' and match.result and match.result != 'b' %}wrong{% elif my_pick == 'b' %}selected{% endif %}"
-                {% if not me and pool.status == 'open' %}onclick="showSignInToast()"{% endif %}>
-                <div class="fighter-cell">
-                    {% if match.fighter_b_image %}
-                        <img src="{{ match.fighter_b_image }}" alt="{{ match.participant_b }}" class="fighter-photo">
-                    {% endif %}
-                    <span>{{ match.fighter_b_flag or '' }} {{ match.participant_b }}</span>
-                    {% if match.odds_b %}
-                        <span class="odds-badge">{{ '%.2f'|format(match.odds_b) }}</span>
-                    {% endif %}
-                    {% if match.fighter_b_record %}
-                        <span class="fighter-meta"><span class="record">{{ match.fighter_b_record }}</span></span>
-                    {% endif %}
-                </div>
-            </div>
-        {% endif %}
-
-        {% if me and pool.status == 'open' %}
-            <input type="hidden" name="match_{{ match.id }}" id="pick_{{ match.id }}" value="{{ my_pick or '' }}">
-        {% endif %}
-    </div>
-
-    {# Potential score display #}
-    {% if match.odds_a or match.odds_b %}
-    <div class="potential-score">
-        {% if match.odds_a %}{{ match.participant_a }}: {{ match.potential_score('a') }} pts{% endif %}
-        {% if match.odds_a and match.odds_b %} · {% endif %}
-        {% if match.odds_b %}{{ match.participant_b }}: {{ match.potential_score('b') }} pts{% endif %}
-    </div>
-    {% endif %}
-
-    {# Prediction counts #}
-    {% set summary = pred_summary.get(match.id, {'a': 0, 'b': 0}) %}
-    {% if pool.participants|length > 0 %}
-    <div class="picks-detail">
-        {{ summary.a }} picked {{ match.participant_a }} · {{ summary.b }} picked {{ match.participant_b }}
-    </div>
-    {% endif %}
-
-    {# Result display (read-only on Predictions tab) #}
-    {% if match.result %}
-        <div class="picks-detail">
-            <strong>Winner:
-            {% if match.result == 'a' %}{{ match.participant_a }}
-            {% elif match.result == 'b' %}{{ match.participant_b }}
-            {% else %}Draw{% endif %}</strong>
+    <div class="progress"><div class="progress-fill" id="stat-progress" style="width: {{ (100 * stats.picked / stats.total)|round|int if stats.total else 0 }}%"></div></div>
+    <div class="mycard-grid">
+        <div class="mycard-stat">
+            <span class="kicker muted">You · max points</span>
+            <span class="big-num gold" id="stat-max">{{ '%.1f'|format(stats.max_points) }}</span>
+            <span class="mycard-note"><span id="stat-underdogs">{{ stats.underdogs }}</span> underdog pick<span id="stat-underdogs-s">{{ '' if stats.underdogs == 1 else 's' }}</span></span>
         </div>
-    {% endif %}
-</div>
-{% endfor %}
-
-{% if me and pool.status == 'open' %}
-    <button type="submit" class="btn btn-primary btn-full mt-1">Save My Predictions</button>
-</form>
-{% endif %}
-
-{% else %}
-<p class="mt-2" style="color: var(--text-muted);">No matches yet. <a href="#" onclick="switchTab('tab-pool'); return false;">Add some matches</a> to get started.</p>
-{% endif %}
-
-{# --- All picks (visible when locked/finished) --- #}
-{% if pool.status in ('locked', 'finished') and pool.participants and pool.matches %}
-<div class="section-title">Everyone's Picks</div>
-<div class="overflow-x">
-<table>
-    <thead>
-        <tr>
-            <th style="text-align:left;">Match</th>
-            {% for p in leaderboard %}
-            <th>{{ p.display_name }}</th>
-            {% endfor %}
-        </tr>
-    </thead>
-    <tbody>
-        {% for match in pool.matches %}
-        <tr>
-            <td>{{ match.participant_a }} vs {{ match.participant_b }}</td>
-            {% for p in leaderboard %}
-                {% set pick = all_predictions.get(p.id, {}).get(match.id) %}
-                <td>
-                    {% if pick == 'a' %}
-                        <span {% if match.result == 'a' %}style="color:var(--green);font-weight:700;"{% elif match.result and match.result != 'a' %}style="color:var(--red-wrong);text-decoration:line-through;"{% endif %}>
-                            {{ match.participant_a }}
-                        </span>
-                    {% elif pick == 'b' %}
-                        <span {% if match.result == 'b' %}style="color:var(--green);font-weight:700;"{% elif match.result and match.result != 'b' %}style="color:var(--red-wrong);text-decoration:line-through;"{% endif %}>
-                            {{ match.participant_b }}
-                        </span>
-                    {% else %}
-                        —
-                    {% endif %}
-                </td>
-            {% endfor %}
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+        {% if has_bookies %}
+        <div class="mycard-stat">
+            <span class="kicker muted">The Bookies</span>
+            <span class="big-num" id="stat-bookies">{{ '%.1f'|format(stats.bookies_max) }}</span>
+            <span class="mycard-note">every favourite, no boost</span>
+        </div>
+        {% endif %}
+    </div>
+    <div class="mycard-boost" id="boost-status" data-on="{{ 'true' if stats.boost_match_id else 'false' }}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+        <span id="boost-status-text">{% if stats.boost_match_id %}Lock of the Night is set. It doubles that pick.{% else %}Lock of the Night not used yet. Boost one pick to double it.{% endif %}</span>
+    </div>
 </div>
 {% endif %}
 
-{# --- Leaderboard --- #}
-{% if pool.participants %}
-<div class="section-title">Leaderboard</div>
-<div class="leaderboard">
-    {% for p in leaderboard %}
-    <div class="leaderboard-entry">
-        <span class="leaderboard-rank">
-            {% if loop.index == 1 and pool.status == 'finished' %}🏆{% else %}#{{ loop.index }}{% endif %}
+{# ---- Standings ------------------------------------------------------- #}
+{% if standings %}
+<div class="section-title">{% if pool.status == 'open' %}In the pool{% elif pool.status == 'locked' %}Live standings{% else %}Final standings{% endif %}</div>
+<div class="standings" id="standings" data-status="{{ pool.status }}">
+    {% for row in standings %}
+    <div class="standing-row{% if row.is_me %} is-me{% endif %}{% if row.is_bookies %} is-bookies{% endif %}{% if pool.status != 'open' and row.rank == 1 and row.score > 0 %} is-leader{% endif %}"
+         data-key="{{ row.key }}" data-score="{{ row.score }}" data-rank="{{ row.rank }}">
+        {% if pool.status != 'open' %}<span class="standing-rank">{{ row.rank }}</span>{% endif %}
+        <span class="avatar-ring">{{ avatar(row) }}</span>
+        <span class="standing-name">
+            {{ row.name }}{% if row.is_me %} <span class="you">you</span>{% endif %}
+            {% if row.is_bookies %}<small>always picks the favourite</small>
+            {% elif pool.status == 'open' %}<small>{% if row.done %}card complete{% else %}{{ row.picked }} of {{ pool.matches|length }} picked{% endif %}</small>{% endif %}
         </span>
-        <span class="leaderboard-name">
-            {{ p.display_name }}
-            {% if me and p.id == me.id %}<span class="you">(you)</span>{% endif %}
-        </span>
-        <span class="leaderboard-score">{{ p.score() }} pts</span>
+        {% if pool.status == 'open' %}
+            {% if row.done and not row.is_bookies %}<span class="done-check" aria-label="Card complete"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>{% endif %}
+        {% else %}
+            <span class="standing-delta"></span>
+            <span class="standing-score">{{ '%.1f'|format(row.score) }}</span>
+        {% endif %}
     </div>
     {% endfor %}
 </div>
+{% endif %}
+
+{# ---- Fight cards ------------------------------------------------------ #}
+{% if pool.matches %}
+<div class="section-title">Fight card</div>
+
+{% for match in pool.matches %}
+{% set my_pred = my_preds.get(match.id) %}
+{% set interactive = me and pool.status == 'open' %}
+{% set is_next = pool.status == 'locked' and next_match and next_match.id == match.id %}
+<article class="fight{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
+         id="fight-{{ match.id }}" data-match="{{ match.id }}" data-result="{{ match.result or '' }}" data-revealed="{{ '1' if match.picks_visible else '0' }}"
+         data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}"
+         data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
+    <header class="fight-top">
+        <span class="kicker muted">Fight {{ loop.index }}</span>
+        {% if is_next %}<span class="chip chip-live chip-xs"><span class="live-dot"></span>Up next</span>{% endif %}
+        {% if match.result %}<span class="chip chip-final chip-xs">Final</span>{% endif %}
+        {% if my_pred and my_pred.boost and pool.status != 'open' %}<span class="chip chip-boost chip-xs">Your lock ×{{ boost_factor }}</span>{% endif %}
+        {% if match.multiplier and match.multiplier > 1 %}<span class="mult">×{{ match.multiplier }}</span>{% endif %}
+    </header>
+
+    <div class="corners">
+        {{ corner(match, 'a', my_pred, interactive) }}
+        <span class="vs" aria-hidden="true">VS</span>
+        {{ corner(match, 'b', my_pred, interactive) }}
+    </div>
+
+    {# --- While open: boost + potential points --- #}
+    {% if interactive %}
+    <footer class="fight-foot">
+        <button type="button" class="boost-btn{% if my_pred and my_pred.boost %} on{% endif %}" aria-pressed="{{ 'true' if my_pred and my_pred.boost else 'false' }}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+            <span class="boost-label">{% if my_pred and my_pred.boost %}Lock of the Night ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
+        </button>
+        <span class="potential"><span class="potential-num">{% if my_pred %}+{{ '%.1f'|format(match.potential_score(my_pred.pick, my_pred.boost)) }}{% endif %}</span><small>{% if my_pred %} pts if right{% else %}Tap a fighter{% endif %}</small></span>
+    </footer>
+    {% endif %}
+
+    {# --- Locked / finished: face-off or sealed --- #}
+    {% if pool.status != 'open' %}
+        {% if match.id in picks %}
+        <div class="faceoff">
+            {% for side in ['a', 'b'] %}
+            <div class="faceoff-side faceoff-{{ side }}">
+                {% for pred in picks[match.id][side] %}
+                <span class="pick-chip{% if match.result == side %} right{% elif match.result %} wrong{% endif %}" style="--i: {{ loop.index0 }}">
+                    <span class="avatar avatar-sm" style="background: {{ colors.get(pred.participant_id, '#555') }}">{{ pred.participant.display_name[:1]|upper }}</span>
+                    <span class="pick-chip-name">{{ pred.participant.display_name }}</span>
+                    {% if pred.boost %}<svg class="pick-chip-bolt" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Boosted"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>{% endif %}
+                    {% if match.result == side %}<span class="pick-chip-pts">+{{ '%.1f'|format(pred.points()) }}</span>{% endif %}
+                </span>
+                {% endfor %}
+                {% if has_bookies and match.favourite == side %}
+                <span class="pick-chip bookies{% if match.result == side %} right{% elif match.result %} wrong{% endif %}">
+                    <span class="avatar avatar-sm avatar-bookies" style="background: #3A3A44">%</span>
+                    <span class="pick-chip-name">Bookies</span>
+                </span>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="sealed">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            <span>Picks sealed{% if my_pred %} · you have {{ match.participant_a if my_pred.pick == 'a' else match.participant_b }}{% endif %}</span>
+            {% if can_result %}
+            <form method="post" action="{{ url_for('reveal_match', pool_id=pool.id, match_id=match.id) }}">
+                <button type="submit" class="btn-walkout">Walkout: unlock picks</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if match.result %}
+        <div class="result-line">
+            <span>{% if match.result == 'draw' %}Draw · no points{% else %}<strong>{{ match.participant_a if match.result == 'a' else match.participant_b }}</strong> wins{% endif %}</span>
+            {% if my_pred %}
+                {% if my_pred.points() > 0 %}<span class="result-pts right">+{{ '%.1f'|format(my_pred.points()) }} for you</span>
+                {% else %}<span class="result-pts wrong">no points for you</span>{% endif %}
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if can_result %}
+        <details class="result-entry">
+            <summary>{% if match.result %}Change result{% else %}Enter result{% endif %}</summary>
+            <div class="result-entry-btns">
+                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
+                    <input type="hidden" name="result" value="a">
+                    <button type="submit" class="btn-result btn-result-a">{{ match.participant_a }} wins</button>
+                </form>
+                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
+                    <input type="hidden" name="result" value="b">
+                    <button type="submit" class="btn-result btn-result-b">{{ match.participant_b }} wins</button>
+                </form>
+                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
+                    <input type="hidden" name="result" value="draw">
+                    <button type="submit" class="btn-result">Draw</button>
+                </form>
+                {% if match.result %}
+                <form method="post" action="{{ url_for('clear_result', pool_id=pool.id, match_id=match.id) }}">
+                    <button type="submit" class="btn-result">Clear result</button>
+                </form>
+                {% endif %}
+            </div>
+        </details>
+        {% endif %}
+    {% endif %}
+</article>
+{% endfor %}
+
+{% if me and pool.status == 'open' %}
+<p class="autosave-note" id="autosave-note">Picks save automatically. Nobody sees them until each fight walks out.</p>
+{% endif %}
+
+{% else %}
+<p class="mt-2" style="color: var(--text-muted);">No fights yet. <a href="#" onclick="switchTab('tab-pool'); return false;">Add the fight card</a> to get started.</p>
+{% endif %}
+
+{% if pool.status == 'locked' and pool.all_results_entered and pool.matches and is_manager %}
+<form method="post" action="{{ url_for('finish_pool', pool_id=pool.id) }}" class="mt-2">
+    <button type="submit" class="btn btn-primary btn-full">Finish &amp; crown the winner</button>
+</form>
 {% endif %}
 
 </div>{# end tab-predictions #}
@@ -258,61 +280,33 @@
 
 {# --- Pool status controls --- #}
 <div class="pool-controls">
+    {% if is_manager %}
     <div class="actions-bar">
         {% if pool.status == 'open' %}
             <form method="post" action="{{ url_for('lock_pool', pool_id=pool.id) }}">
-                <button type="submit" class="btn btn-secondary btn-sm" onclick="return confirm('Lock the pool? No more predictions will be allowed.')">Lock Pool</button>
+                <button type="submit" class="btn btn-primary btn-sm" onclick="return confirm('Lock the pool? Nobody can change picks after this.')">Lock Pool</button>
             </form>
-            <div class="hint">No one can change predictions after locking</div>
+            <div class="hint">Lock when the event starts. Picks then unlock fight by fight.</div>
         {% elif pool.status == 'locked' %}
             <form method="post" action="{{ url_for('reopen_pool', pool_id=pool.id) }}">
-                <button type="submit" class="btn btn-outline btn-sm">Reopen for Predictions</button>
+                <button type="submit" class="btn btn-outline btn-sm" onclick="return confirm('Reopen the pool so picks can be changed?')">Reopen for Picks</button>
             </form>
-            {% if pool.all_results_entered %}
+            {% if pool.all_results_entered and pool.matches %}
             <form method="post" action="{{ url_for('finish_pool', pool_id=pool.id) }}">
-                <button type="submit" class="btn btn-primary btn-sm" onclick="return confirm('Finish the pool and declare a winner?')">Finish &amp; Declare Winner</button>
+                <button type="submit" class="btn btn-primary btn-sm">Finish &amp; Declare Winner</button>
             </form>
             {% endif %}
+            <div class="hint">Results are entered on the fight cards, by anyone in the pool.</div>
         {% elif pool.status == 'finished' %}
             <form method="post" action="{{ url_for('reopen_pool', pool_id=pool.id) }}">
-                <button type="submit" class="btn btn-outline btn-sm">Reopen Pool</button>
+                <button type="submit" class="btn btn-outline btn-sm">Reopen to Fix a Result</button>
             </form>
         {% endif %}
     </div>
+    {% else %}
+    <div class="hint">Only {{ manager_name }} can lock, reopen or finish this pool.</div>
+    {% endif %}
 </div>
-
-{# --- Result entry (when locked/finished) --- #}
-{% if pool.status in ('locked', 'finished') and pool.matches %}
-<div class="section-title">Enter Results</div>
-{% for match in pool.matches %}
-<div class="match-card {% if match.result %}has-result{% endif %}" style="padding: 0.75rem 1rem;">
-    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
-        <span style="font-family: var(--font-condensed); font-weight: 700; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.03em;">
-            {{ match.fighter_a_flag or '' }} {{ match.participant_a }} vs {{ match.participant_b }} {{ match.fighter_b_flag or '' }}
-        </span>
-        {% if match.result %}
-            <span style="font-size: 0.78rem; color: var(--green); font-weight: 600;">
-                Winner: {% if match.result == 'a' %}{{ match.participant_a }}{% elif match.result == 'b' %}{{ match.participant_b }}{% else %}Draw{% endif %}
-            </span>
-            <form method="post" action="{{ url_for('clear_result', pool_id=pool.id, match_id=match.id) }}" style="display:inline;">
-                <button type="submit" class="btn btn-outline btn-sm" style="padding:0.15rem 0.4rem; font-size:0.7rem;">Clear</button>
-            </form>
-        {% else %}
-            <div style="display: flex; gap: 0.35rem;">
-                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
-                    <input type="hidden" name="result" value="a">
-                    <button type="submit" class="btn btn-outline btn-sm" style="padding:0.3rem 0.6rem; font-size:0.72rem;">{{ match.participant_a }} wins</button>
-                </form>
-                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
-                    <input type="hidden" name="result" value="b">
-                    <button type="submit" class="btn btn-outline btn-sm" style="padding:0.3rem 0.6rem; font-size:0.72rem;">{{ match.participant_b }} wins</button>
-                </form>
-            </div>
-        {% endif %}
-    </div>
-</div>
-{% endfor %}
-{% endif %}
 
 {# --- Admin match cards (accordion) --- #}
 <div class="section-title">Matches ({{ pool.matches|length }})</div>
@@ -486,49 +480,258 @@ function toggleAdminCard(header) {
     }
 }
 
-function togglePick(btn, matchId, pick) {
-    const hidden = document.getElementById('pick_' + matchId);
-    const parent = btn.closest('.fighters');
-    parent.querySelectorAll('.fighter-btn').forEach(b => b.classList.remove('selected'));
-    btn.classList.add('selected');
-    hidden.value = pick;
-}
-
-function copyLink() {
-    const input = document.getElementById('pool-url');
-    input.select();
-    navigator.clipboard.writeText(input.value).then(() => {
-        const btn = input.parentElement.querySelector('.btn');
-        btn.textContent = 'Copied!';
-        setTimeout(() => btn.textContent = 'Copy', 2000);
-    });
-}
-
-function showSignInToast() {
-    // Remove any existing sign-in toast to avoid stacking
-    var existing = document.getElementById('signin-toast');
-    if (existing) existing.remove();
+function toast(message, type) {
     var container = document.querySelector('.flash-container');
     if (!container) {
         container = document.createElement('div');
         container.className = 'flash-container';
         document.querySelector('.container').prepend(container);
     }
-    var toast = document.createElement('div');
-    toast.id = 'signin-toast';
-    toast.className = 'flash info';
-    toast.dataset.flashType = 'info';
-    toast.innerHTML = '<a href="{{ url_for('signin', pool_id=pool.id) }}">Sign in</a> or <a href="{{ url_for('join_pool', pool_id=pool.id) }}">join the pool</a> to make your predictions.' +
-        '<button class="flash-dismiss" onclick="dismissFlash(this)" aria-label="Dismiss">&times;</button>';
-    container.appendChild(toast);
+    var el = document.createElement('div');
+    el.className = 'flash ' + (type || 'info');
+    el.innerHTML = message;
+    container.appendChild(el);
     setTimeout(function() {
-        toast.classList.add('fade-out');
-        setTimeout(function() {
-            toast.remove();
-            if (container && !container.querySelector('.flash')) container.remove();
-        }, 400);
+        el.classList.add('fade-out');
+        setTimeout(function() { el.remove(); if (!container.querySelector('.flash')) container.remove(); }, 400);
     }, 4000);
+    return el;
 }
+
+function showSignInToast() {
+    var existing = document.getElementById('signin-toast');
+    if (existing) existing.remove();
+    var el = toast('<a href="{{ url_for('signin', pool_id=pool.id) }}">Sign in</a> or <a href="{{ url_for('join_pool', pool_id=pool.id) }}">join the pool</a> to make your picks.', 'info');
+    el.id = 'signin-toast';
+}
+
+function sharePool() {
+    var url = '{{ request.url_root }}pool/{{ pool.id }}';
+    var label = document.getElementById('share-label');
+    function done(text) { label.textContent = text; setTimeout(function() { label.textContent = 'Invite'; }, 2000); }
+    if (navigator.share) {
+        navigator.share({ title: {{ pool.name|tojson }}, text: 'Join my fight night pool', url: url }).catch(function() {});
+    } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(url).then(function() { done('Link copied'); });
+    } else {
+        window.prompt('Copy this link', url);
+    }
+}
+
+// --- Picks: tap a corner, autosave -------------------------------------
+var POOL_ID = '{{ pool.id }}';
+var BOOST_FACTOR = {{ boost_factor }};
+
+function postPick(payload) {
+    return fetch('/pool/' + POOL_ID + '/pick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    }).then(function(r) { return r.json().then(function(j) { if (!r.ok || !j.ok) throw new Error(j.error || 'Could not save'); return j; }); });
+}
+
+function applyStats(j) {
+    var set = function(id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
+    set('stat-picked', j.picked);
+    set('stat-max', j.max_points.toFixed(1));
+    set('stat-underdogs', j.underdogs);
+    set('stat-underdogs-s', j.underdogs === 1 ? '' : 's');
+    set('stat-bookies', j.bookies_max.toFixed(1));
+    var mine = document.querySelector('.standing-row.is-me .standing-name small');
+    if (mine && j.total) mine.textContent = j.picked >= j.total ? 'card complete' : j.picked + ' of ' + j.total + ' picked';
+    var bar = document.getElementById('stat-progress');
+    if (bar && j.total) bar.style.width = Math.round(100 * j.picked / j.total) + '%';
+    document.querySelectorAll('.fight').forEach(function(f) {
+        var id = f.dataset.match, on = String(j.boost_match_id) === id;
+        f.classList.toggle('boosted', on);
+        var btn = f.querySelector('.boost-btn');
+        if (btn) {
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            btn.querySelector('.boost-label').textContent = on ? 'Lock of the Night ×' + BOOST_FACTOR : 'Boost';
+        }
+        var pot = f.querySelector('.potential');
+        if (pot && j.potential && j.potential[id] !== undefined) {
+            pot.querySelector('.potential-num').textContent = '+' + j.potential[id].toFixed(1);
+            pot.querySelector('small').textContent = ' pts if right';
+        }
+    });
+    var bs = document.getElementById('boost-status');
+    if (bs) {
+        bs.dataset.on = j.boost_match_id ? 'true' : 'false';
+        document.getElementById('boost-status-text').textContent = j.boost_match_id
+            ? 'Lock of the Night is set. It doubles that pick.'
+            : 'Lock of the Night not used yet. Boost one pick to double it.';
+    }
+}
+
+document.querySelectorAll('.fight').forEach(function(fight) {
+    var matchId = fight.dataset.match;
+    fight.querySelectorAll('button.corner').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            var pick = btn.dataset.pick;
+            var corners = fight.querySelectorAll('button.corner');
+            var before = fight.querySelector('button.corner.picked');
+            if (before === btn) return;
+            corners.forEach(function(c) { c.classList.remove('picked', 'slam'); c.setAttribute('aria-pressed', 'false'); });
+            btn.classList.add('picked');
+            void btn.offsetWidth;
+            btn.classList.add('slam');
+            btn.setAttribute('aria-pressed', 'true');
+            if (navigator.vibrate) navigator.vibrate(25);
+            postPick({ match_id: matchId, pick: pick }).then(applyStats).catch(function(err) {
+                corners.forEach(function(c) { c.classList.remove('picked', 'slam'); });
+                if (before) before.classList.add('picked');
+                toast(err.message, 'error');
+            });
+        });
+    });
+    var boost = fight.querySelector('.boost-btn');
+    if (boost) {
+        boost.addEventListener('click', function() {
+            if (!fight.querySelector('button.corner.picked')) { toast('Pick a fighter first, then boost.', 'info'); return; }
+            var want = !boost.classList.contains('on');
+            postPick({ match_id: matchId, boost: want }).then(function(j) {
+                applyStats(j);
+                if (want && navigator.vibrate) navigator.vibrate([20, 40, 60]);
+            }).catch(function(err) { toast(err.message, 'error'); });
+        });
+    }
+});
+
+// --- Live mode: remember what we saw, refresh when something changes ----
+var STATE_VERSION = '{{ state_version }}';
+var SNAP_KEY = 'pool-snap-' + POOL_ID;
+
+function takeSnapshot() {
+    var snap = { ranks: {}, scores: {}, results: {}, revealed: {}, top: {} };
+    document.querySelectorAll('.standing-row').forEach(function(row) {
+        snap.ranks[row.dataset.key] = parseInt(row.dataset.rank, 10);
+        snap.scores[row.dataset.key] = parseFloat(row.dataset.score);
+        snap.top[row.dataset.key] = row.getBoundingClientRect().top + window.scrollY;
+    });
+    document.querySelectorAll('.fight').forEach(function(f) {
+        snap.results[f.dataset.match] = f.dataset.result;
+        snap.revealed[f.dataset.match] = f.dataset.revealed;
+    });
+    try { sessionStorage.setItem(SNAP_KEY, JSON.stringify(snap)); } catch (e) {}
+}
+
+function countUp(el, from, to) {
+    var start = null, dur = 900;
+    function step(ts) {
+        if (!start) start = ts;
+        var t = Math.min(1, (ts - start) / dur), eased = 1 - Math.pow(1 - t, 3);
+        el.textContent = (from + (to - from) * eased).toFixed(1);
+        if (t < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+}
+
+function confetti(host) {
+    var colors = ['#F5C542', '#E3263A', '#2B6BFF', '#C6FF3D', '#ffffff'];
+    for (var i = 0; i < 36; i++) {
+        var p = document.createElement('i');
+        p.className = 'confetti';
+        p.style.left = (5 + Math.random() * 90) + '%';
+        p.style.background = colors[i % colors.length];
+        p.style.animationDelay = (Math.random() * 0.4) + 's';
+        p.style.setProperty('--drift', (Math.random() * 120 - 60) + 'px');
+        p.style.setProperty('--spin', (Math.random() * 720 - 360) + 'deg');
+        host.appendChild(p);
+    }
+}
+
+function showSplash(kicker, headline, sub, good) {
+    var el = document.createElement('div');
+    el.className = 'splash' + (good ? ' splash-good' : '');
+    el.innerHTML = '<div class="splash-inner"><div class="splash-kicker"></div><div class="splash-headline"></div><div class="splash-sub"></div></div>';
+    el.querySelector('.splash-kicker').textContent = kicker;
+    el.querySelector('.splash-headline').textContent = headline;
+    el.querySelector('.splash-sub').textContent = sub;
+    document.body.appendChild(el);
+    if (good) confetti(el);
+    function close() { el.classList.add('splash-out'); setTimeout(function() { el.remove(); }, 350); }
+    el.addEventListener('click', close);
+    setTimeout(close, 2600);
+}
+
+(function replayChanges() {
+    var raw = null;
+    try { raw = sessionStorage.getItem(SNAP_KEY); } catch (e) {}
+    takeSnapshotSoon();
+    if (!raw) return;
+    var snap; try { snap = JSON.parse(raw); } catch (e) { return; }
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // New results since last look -> splash
+    var fresh = [];
+    document.querySelectorAll('.fight').forEach(function(f) {
+        var id = f.dataset.match;
+        if (id in snap.results && f.dataset.result && snap.results[id] !== f.dataset.result) fresh.push(f);
+        else if (id in snap.revealed && snap.revealed[id] === '0' && f.dataset.revealed === '1') f.classList.add('just-revealed');
+    });
+    if (fresh.length) {
+        var f = fresh[fresh.length - 1];
+        f.classList.add('just-resulted');
+        var r = f.dataset.result, name = r === 'a' ? f.dataset.a : (r === 'b' ? f.dataset.b : 'Draw');
+        var pts = parseFloat(f.dataset.myPoints || '0');
+        var mine = f.dataset.myPick;
+        var sub = !mine ? '' : (pts > 0 ? '+' + pts.toFixed(1) + ' points for you' : 'No points for you this time');
+        showSplash('Result', r === 'draw' ? 'Draw' : name + ' wins', sub, pts > 0);
+    }
+
+    // Standings: slide rows from their old spot, count scores up, show movement
+    var hadScores = Object.keys(snap.scores).some(function(k) { return snap.scores[k] > 0; });
+    document.querySelectorAll('.standing-row').forEach(function(row) {
+        var key = row.dataset.key;
+        if (!(key in snap.ranks)) return;
+        var oldRank = snap.ranks[key], newRank = parseInt(row.dataset.rank, 10);
+        var delta = row.querySelector('.standing-delta');
+        if (delta && hadScores && oldRank !== newRank) {
+            delta.textContent = (newRank < oldRank ? '▲' : '▼') + Math.abs(oldRank - newRank);
+            delta.classList.add(newRank < oldRank ? 'up' : 'down');
+        }
+        var scoreEl = row.querySelector('.standing-score');
+        var oldScore = snap.scores[key], newScore = parseFloat(row.dataset.score);
+        if (scoreEl && oldScore !== newScore && !reduce) { countUp(scoreEl, oldScore, newScore); row.classList.add('scored'); }
+        var dy = snap.top[key] - (row.getBoundingClientRect().top + window.scrollY);
+        if (dy && !reduce && Math.abs(dy) < 2000) {
+            row.style.transition = 'none';
+            row.style.transform = 'translateY(' + dy + 'px)';
+            requestAnimationFrame(function() { requestAnimationFrame(function() {
+                row.style.transition = 'transform .8s cubic-bezier(.2,.9,.2,1)';
+                row.style.transform = '';
+            }); });
+        }
+    });
+})();
+
+function takeSnapshotSoon() { setTimeout(takeSnapshot, 1200); }
+
+function safeToRefresh() {
+    if (!document.getElementById('tab-predictions').classList.contains('active')) return false;
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+    if (document.querySelector('details.result-entry[open]')) return false;
+    if (document.querySelector('.splash')) return false;
+    return true;
+}
+
+function checkState() {
+    if (document.hidden) return;
+    fetch('/pool/' + POOL_ID + '/state.json', { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+            if (j.version && j.version !== STATE_VERSION && safeToRefresh()) {
+                takeSnapshot();
+                window.location.reload();
+            }
+        }).catch(function() {});
+}
+setInterval(checkState, {{ 6000 if pool.status == 'locked' else 15000 }});
+document.addEventListener('visibilitychange', function() { if (!document.hidden) checkState(); });
+window.addEventListener('pagehide', takeSnapshot);
 
 // Auto-switch to Pool tab if hash is present
 if (window.location.hash === '#tab-pool') {
