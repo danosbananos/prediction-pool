@@ -14,7 +14,7 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Styling:** Custom CSS in `base.html` — fight-night theme (dark background, Oswald/Barlow fonts, crimson/gold palette)
 - **Fighter data:** Local Fighter database (synced from Glory API via `sync_fighters.py`), updated per-fighter when selected. Fallback: `fighter_lookup.py` (Glory API -> Wikipedia/Wikidata)
 - **Odds data:** The Odds API (optional, needs `ODDS_API_KEY`) + manual entry — see `odds_lookup.py`
-- **Deployment:** Railway via GitHub integration (Nixpacks, gunicorn)
+- **Deployment:** Railway via GitHub integration (Railpack builder, gunicorn; Python version from `runtime.txt`)
 - **Dependencies:** stdlib only for HTTP calls (no requests/beautifulsoup), just Flask + SQLAlchemy + gunicorn + psycopg2-binary
 
 ## Key Architecture Decisions
