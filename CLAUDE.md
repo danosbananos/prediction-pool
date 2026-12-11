@@ -27,6 +27,7 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 
 - **Hidden picks + live mode:** `Match.revealed` unlocks everyone's picks per fight ("walkout"); entering a result also reveals. `Prediction.boost` is the Lock of the Night (x2, one per participant per pool). "The Bookies" is a computed ghost player (always the favourite), not a DB row. Open pool pages poll `/pool/<id>/state.json` and reload when the version changes; animations replay from a `sessionStorage` snapshot.
 - **Pool creator:** `Pool.creator_participant_id` (NULL = legacy pool, anyone can manage; 0 = creator not joined yet). Only the creator can lock/reopen/finish/delete. Results: any signed-in participant.
+- **Bonus scoring:** `Prediction.pick_method` / `pick_round` vs `Match.result_method` / `result_round`: +2 method, +3 KO round (constants at top of the models section). Points = (odds x multiplier + bonuses) x 2 if boosted.
 - **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
 
 ## File Structure
@@ -44,6 +45,8 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 | `templates/fighters_settings.html` | Global settings: fighter database browser, search, add/edit fighters |
 | `templates/fighter_edit.html` | Add/edit individual fighter |
 | `templates/home.html` | Homepage: create pool |
+| `templates/wrapped.html` | Fight Night Wrapped: recap slides + share poster |
+| `static/` | App icons for Add to Home Screen |
 | `templates/join.html` | Join pool form |
 | `templates/signin.html` | Sign back in form |
 | `product-backlog.md` | Roadmap, backlog, and known bugs |
