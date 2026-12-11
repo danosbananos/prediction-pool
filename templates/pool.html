@@ -71,6 +71,10 @@
 </div>
 {% endif %}
 
+{% if is_manager and pool.status == 'locked' and pool.glory_event_id %}
+<div id="bracket-ready"></div>
+{% endif %}
+
 {# ---- Winner banner -------------------------------------------------- #}
 {% if pool.status == 'finished' and winners %}
 <div class="winner-banner">
@@ -833,7 +837,41 @@ function showSplash(kicker, headline, sub, good) {
 
 function takeSnapshotSoon() { setTimeout(takeSnapshot, 1200); }
 
+{% if is_manager and pool.status == 'locked' and pool.glory_event_id %}
+// Tournament fights whose fighters are now known: one tap adds them to the pool
+(function() {
+    var host = document.getElementById('bracket-ready');
+    function check() {
+        if (document.hidden) return;
+        fetch('/pool/' + POOL_ID + '/bracket.json', { cache: 'no-store' }).then(function(r) { return r.json(); }).then(function(j) {
+            host.textContent = '';
+            (j.ready || []).forEach(function(f) {
+                var form = document.createElement('form');
+                form.method = 'post'; form.action = '/pool/' + POOL_ID + '/bracket/add'; form.className = 'bracket-card';
+                var slot = document.createElement('input'); slot.type = 'hidden'; slot.name = 'slot'; slot.value = f.slot;
+                var text = document.createElement('span'); text.className = 'bracket-text';
+                var k = document.createElement('span'); k.className = 'kicker gold'; k.textContent = f.label + ' is set';
+                var names = document.createElement('strong'); names.textContent = f.a + ' vs ' + f.b;
+                text.appendChild(k); text.appendChild(names);
+                var btn = document.createElement('button'); btn.type = 'submit'; btn.className = 'btn-confirm'; btn.textContent = 'Add fight';
+                form.appendChild(slot); form.appendChild(text); form.appendChild(btn);
+                host.appendChild(form);
+            });
+        }).catch(function() {});
+    }
+    check();
+    setInterval(check, 60000);
+})();
+{% endif %}
+
+// Do not reload under someone's thumb: wait until a few seconds after the last touch
+var lastTouch = 0;
+['pointerdown', 'keydown', 'touchstart'].forEach(function(ev) {
+    document.addEventListener(ev, function() { lastTouch = Date.now(); }, { passive: true });
+});
+
 function safeToRefresh() {
+    if (Date.now() - lastTouch < 4000) return false;
     if (!document.getElementById('tab-predictions').classList.contains('active')) return false;
     var a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
