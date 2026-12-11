@@ -884,6 +884,7 @@ def pool_view(pool_id):
                            manager_name=pool_manager_name(pool),
                            can_result=bool(me or session.get(f'creator_{pool.id}')),
                            state_version=pool_state_version(pool),
+                           has_season=bool(pool.status != 'open' and season_pool_ids(pool)),
                            boost_factor=BOOST_FACTOR, method_bonus=METHOD_BONUS,
                            round_bonus=ROUND_BONUS, max_rounds=MAX_ROUNDS)
 
@@ -984,6 +985,77 @@ def wrapped(pool_id):
                            n_players=len(humans), correct=correct, picked=len(preds),
                            total=len(pool.matches), marks=marks, best=best, miss=miss, upset=upset,
                            bookies=bookies, winner=humans[0] if humans else None)
+
+
+# ---------------------------------------------------------------------------
+# Season table: the same group of friends across several events
+# ---------------------------------------------------------------------------
+
+def season_pool_ids(pool):
+    """Other pools played by (mostly) the same people, matched on display name.
+
+    There are no accounts, so a 'season' is every pool that shares at least two
+    names with this one (or the one name, for a solo pool)."""
+    names = {p.display_name.strip().lower() for p in pool.participants}
+    if not names:
+        return []
+    need = min(2, len(names))
+    rows = db.session.query(Participant.pool_id, db.func.count(Participant.id)) \
+        .filter(db.func.lower(db.func.trim(Participant.display_name)).in_(names), Participant.pool_id != pool.id) \
+        .group_by(Participant.pool_id).having(db.func.count(Participant.id) >= need).all()
+    return [pid for pid, _ in rows]
+
+
+def build_season(pool):
+    """-> (events, table). Events: this pool plus related pools that have results, oldest first."""
+    names = {p.display_name.strip().lower() for p in pool.participants}
+    pools = [pool] + [get_pool_or_404(pid) for pid in season_pool_ids(pool)[:15]]
+    pools = [p for p in pools if p.status != 'open' and any(m.result for m in p.matches)]
+    pools.sort(key=lambda p: (p.event_starts_at or p.created_at.isoformat(), p.created_at))
+    events, totals = [], {}
+    for p in pools:
+        rows, _, _ = build_standings(p)
+        final = p.status == 'finished'
+        people = [r for r in rows if not r['is_bookies']]
+        best = max((r['score'] for r in people), default=0)
+        scores = {}
+        for r in rows:
+            key = 'bookies' if r['is_bookies'] else r['name'].strip().lower()
+            if not r['is_bookies'] and key not in names:
+                continue  # a guest who is not part of this group
+            scores[key] = r['score']
+            t = totals.setdefault(key, {'name': r['name'], 'is_bookies': r['is_bookies'], 'points': 0.0,
+                                        'events': 0, 'wins': 0, 'best': 0.0})
+            t['points'] += r['score']
+            t['events'] += 1
+            t['best'] = max(t['best'], r['score'])
+            if final and not r['is_bookies'] and best > 0 and r['score'] == best:
+                t['wins'] += 1
+        winners = [r['name'].strip().lower() for r in people if final and best > 0 and r['score'] == best]
+        events.append({'pool': p, 'scores': scores, 'winners': winners, 'final': final, 'is_current': p.id == pool.id})
+    table = sorted(totals.values(), key=lambda t: (-t['points'], t['is_bookies'], t['name'].lower()))
+    rank, prev = 0, None
+    for i, t in enumerate(table):
+        t['points'] = round(t['points'], 1)
+        if t['points'] != prev:
+            rank, prev = i + 1, t['points']
+        t['rank'] = rank
+        t['key'] = 'bookies' if t['is_bookies'] else t['name'].strip().lower()
+        t['initial'] = '%' if t['is_bookies'] else (t['name'][:1] or '?').upper()
+    for i, t in enumerate([t for t in table if not t['is_bookies']]):
+        t['color'] = AVATAR_COLORS[i % len(AVATAR_COLORS)]
+    for t in table:
+        t.setdefault('color', BOOKIES_COLOR)
+    return events, table
+
+
+@app.route('/pool/<pool_id>/season')
+def season(pool_id):
+    pool = get_pool_or_404(pool_id)
+    me = current_participant(pool_id)
+    events, table = build_season(pool)
+    return render_template('season.html', pool=pool, me=me, events=events, table=table,
+                           my_key=me.display_name.strip().lower() if me else None)
 
 
 @app.route('/pool/<pool_id>/state.json')

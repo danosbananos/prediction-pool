@@ -286,8 +286,11 @@ Implementation: `body.theme-olympics`, `body.theme-glory` CSS classes with CSS v
 ### Fight Night 2.0, round 3c ✅ DONE (December 2026)
 - Push alerts: walkout, result (with your points and rank), lock, new late fights, final standings
 
+### Season table ✅ DONE (December 2026)
+- `/pool/<id>/season`: totals, wins and best night across all pools of the same group, with the Bookies as a rival
+
 ### Next up
-- Season table across events
+- Grand Prix bracket view
 
 ### Settings UX overhaul ✅ DONE (76798aa)
 - Two-tab layout on pool page (My Predictions + Pool)

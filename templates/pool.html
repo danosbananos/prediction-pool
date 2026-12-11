@@ -178,6 +178,10 @@
 </div>
 {% endif %}
 
+{% if has_season %}
+<a class="season-link" href="{{ url_for('season', pool_id=pool.id) }}">Season table: all your fight nights &rarr;</a>
+{% endif %}
+
 {# ---- Fight cards ------------------------------------------------------ #}
 {% if pool.matches %}
 <div class="section-title">Fight card</div>
