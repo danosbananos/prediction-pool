@@ -29,6 +29,8 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Pool creator:** `Pool.creator_participant_id` (NULL = legacy pool, anyone can manage; 0 = creator not joined yet). Only the creator can lock/reopen/finish/delete. Results: any signed-in participant.
 - **Bonus scoring:** `Prediction.pick_method` / `pick_round` vs `Match.result_method` / `result_round`: +2 method, +3 KO round (constants at top of the models section). Points = (odds x multiplier + bonuses) x 2 if boosted.
 - **Glory card import + result suggestions:** `Pool.glory_event_id` links a pool to a Glory event; `Match.glory_fight_id` links a fight. `/pool/<id>/import` previews the card (TBD tournament slots are skipped and can be imported later). `/pool/<id>/suggestions.json` returns results spotted at Glory (post-fight stats) or Wikipedia; they are never saved automatically, someone in the pool confirms with one tap.
+- **Late fights:** a match added while the pool is locked gets `Match.late`; its picks stay open (`Match.picks_open`) until its walkout or result. Used for Grand Prix semi-finals and finals. No boost changes after lock.
+- **Link previews:** Open Graph tags in `base.html` (`og` block, overridden per pool) with `static/og.jpg`.
 - **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
 
 ## File Structure

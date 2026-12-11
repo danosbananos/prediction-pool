@@ -279,9 +279,12 @@ Implementation: `body.theme-olympics`, `body.theme-glory` CSS classes with CSS v
 - Fight labels from the card (weight class, world title, Grand Prix round)
 - Result suggestions from Glory stats, with Wikipedia as second source: one-tap confirm, never automatic
 
+### Fight Night 2.0, round 3b ✅ DONE (December 2026)
+- Late fights: add Grand Prix semi-finals/final (or any fight) while the pool is locked; picks for those stay open until the walkout
+- Link previews (Open Graph) with a share image for WhatsApp
+
 ### Next up
-- Grand Prix: add semi-finals/final once fighters are known while the pool is locked (bracket picks)
-- Link previews for WhatsApp, push alerts, season table across events
+- Push alerts, season table across events
 
 ### Settings UX overhaul ✅ DONE (76798aa)
 - Two-tab layout on pool page (My Predictions + Pool)

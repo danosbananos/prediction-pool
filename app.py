@@ -52,6 +52,15 @@ app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 db = SQLAlchemy(app)
 
 
+@app.context_processor
+def _og_image():
+    """Absolute URL of the link-preview image (WhatsApp and friends need https and a full URL)."""
+    url = url_for('static', filename='og.jpg', _external=True)
+    if not request.host.startswith(('localhost', '127.0.0.1')):
+        url = url.replace('http://', 'https://', 1)
+    return {'og_image_url': url}
+
+
 @app.before_request
 def _make_session_permanent():
     session.permanent = True
@@ -134,6 +143,16 @@ class Match(db.Model):
     # Imported from a Glory card: the fight's id there, and e.g. 'Heavyweight · World title'
     glory_fight_id = db.Column(db.Integer, nullable=True)
     card_label = db.Column(db.String(120), nullable=True)
+
+    # Added after the pool was locked (e.g. a Grand Prix semi-final): picks for
+    # this fight stay open until its walkout or result.
+    late = db.Column(db.Boolean, default=False)
+
+    @property
+    def picks_open(self):
+        if self.pool.status == 'open':
+            return True
+        return bool(self.pool.status == 'locked' and self.late and not self.revealed and not self.result)
 
     @property
     def result_text(self):
@@ -827,9 +846,6 @@ def save_pick(pool_id):
     me = current_participant(pool_id)
     if not me:
         return jsonify({'ok': False, 'error': 'Please join the pool first.'}), 403
-    if pool.status != 'open':
-        return jsonify({'ok': False, 'error': 'Picks are locked.'}), 409
-
     data = request.get_json(silent=True) or request.form
     try:
         match_id = int(data.get('match_id'))
@@ -838,6 +854,8 @@ def save_pick(pool_id):
     match = db.session.get(Match, match_id)
     if not match or match.pool_id != pool.id:
         return jsonify({'ok': False, 'error': 'Unknown fight.'}), 404
+    if not match.picks_open:
+        return jsonify({'ok': False, 'error': 'Picks are locked.'}), 409
 
     pred = Prediction.query.filter_by(participant_id=me.id, match_id=match.id).first()
     pick = data.get('pick')
@@ -864,7 +882,7 @@ def save_pick(pool_id):
             rnd = None
         pred.pick_round = rnd if (rnd and 1 <= rnd <= MAX_ROUNDS and pred.pick_method == 'ko') else None
 
-    if 'boost' in data:
+    if 'boost' in data and pool.status == 'open':
         want = data.get('boost') in (True, 'true', '1', 1, 'on')
         if want and not pred:
             return jsonify({'ok': False, 'error': 'Pick a fighter first, then boost.'}), 400
@@ -1032,6 +1050,7 @@ def add_match(pool_id):
     order = len(pool.matches)
     match = Match(pool_id=pool_id, participant_a=a, participant_b=b,
                   multiplier=multiplier, order=order,
+                  late=(pool.status == 'locked'),
                   fighter_a_id=int(fighter_a_id) if fighter_a_id else None,
                   fighter_b_id=int(fighter_b_id) if fighter_b_id else None)
     db.session.add(match)
@@ -1494,13 +1513,16 @@ def import_card(pool_id):
         return render_template('import.html', pool=pool, event=None, fights=[],
                                events=glory_events.list_events())
 
-    event = glory_events.fetch_event(event_id)
+    event = glory_events.fetch_event(event_id, ttl=600 if pool.status == 'open' else 30)
     if not event:
         flash('Could not load that card from Glory right now. Try again in a minute.', 'error')
         return redirect(url_for('pool_view', pool_id=pool_id) + '#tab-pool')
 
     already = {m.glory_fight_id for m in pool.matches if m.glory_fight_id}
     posting = request.method == 'POST'
+    if pool.status == 'finished':
+        flash('This pool is finished.', 'error')
+        return redirect(url_for('pool_view', pool_id=pool_id))
     try:
         fighters = glory_fighters_for(
             [gid for f in event['fights'] if not f['tbd'] for gid in (f['a_id'], f['b_id'])],
@@ -1535,7 +1557,8 @@ def import_card(pool_id):
             multiplier = 1
         match = Match(pool_id=pool.id, participant_a=f['name_a'], participant_b=f['name_b'],
                       multiplier=multiplier, order=order, glory_fight_id=fid,
-                      card_label=f['label'] or None, data_fetched=True)
+                      card_label=f['label'] or None, data_fetched=True,
+                      late=(pool.status == 'locked'))
         for side, fighter in (('a', f['fighter_a']), ('b', f['fighter_b'])):
             if fighter:
                 populate_match_from_fighter(match, side, fighter)
@@ -1550,6 +1573,13 @@ def import_card(pool_id):
         added += 1
 
     _link_pool_to_event(pool, event)
+    db.session.flush()
+    # Keep the pool in the order of the night, also when fights are added later
+    card_pos = {f['glory_fight_id']: i for i, f in enumerate(event['fights'])}
+    ordered = sorted(Match.query.filter_by(pool_id=pool.id).all(),
+                     key=lambda m: (0, card_pos[m.glory_fight_id]) if m.glory_fight_id in card_pos else (1, m.order or 0))
+    for i, m in enumerate(ordered):
+        m.order = i
     db.session.commit()
     if added:
         flash(f'{added} fight{"s" if added != 1 else ""} added from {event["title"]}.', 'success')
@@ -2051,6 +2081,7 @@ with app.app_context():
     _ensure_column('pool', 'event_starts_at', 'VARCHAR(40)')
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
+    _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')
 
 
 if __name__ == '__main__':
