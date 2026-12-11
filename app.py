@@ -68,6 +68,10 @@ def country_flag_filter(code):
 # ---------------------------------------------------------------------------
 
 BOOST_FACTOR = 2  # "Lock of the Night" multiplier
+METHOD_BONUS = 2  # correct winner + correct method (KO/TKO or decision)
+ROUND_BONUS = 3   # correct winner by KO/TKO + correct round
+MAX_ROUNDS = 5
+METHOD_LABELS = {'ko': 'KO/TKO', 'dec': 'Decision'}
 
 class Pool(db.Model):
     id = db.Column(db.String(12), primary_key=True, default=lambda: uuid.uuid4().hex[:12])
@@ -118,6 +122,20 @@ class Match(db.Model):
 
     # Picks of other participants stay hidden until the fight "walks out"
     revealed = db.Column(db.Boolean, default=False)
+
+    # How the fight ended (optional): 'ko' or 'dec', and the round for a KO/TKO
+    result_method = db.Column(db.String(10), nullable=True)
+    result_round = db.Column(db.Integer, nullable=True)
+
+    @property
+    def result_text(self):
+        """e.g. 'KO/TKO · R2' or 'Decision' ('' when unknown)."""
+        if not self.result or self.result == 'draw' or not self.result_method:
+            return ''
+        text = METHOD_LABELS.get(self.result_method, '')
+        if self.result_method == 'ko' and self.result_round:
+            text += f' · R{self.result_round}'
+        return text
 
     # Link to Fighter database
     fighter_a_id = db.Column(db.Integer, db.ForeignKey('fighter.id'), nullable=True)
@@ -175,12 +193,48 @@ class Prediction(db.Model):
     pick = db.Column(db.String(10), nullable=False)  # 'a' or 'b'
     boost = db.Column(db.Boolean, default=False)  # "Lock of the Night": doubles this pick
 
+    pick_method = db.Column(db.String(10), nullable=True)  # 'ko' or 'dec' (optional bonus pick)
+    pick_round = db.Column(db.Integer, nullable=True)       # round of the KO/TKO (optional bonus pick)
+
+    @property
+    def method_text(self):
+        if not self.pick_method:
+            return ''
+        text = METHOD_LABELS.get(self.pick_method, '')
+        if self.pick_method == 'ko' and self.pick_round:
+            text += f' R{self.pick_round}'
+        return text
+
+    def _total(self, bonus):
+        base = self.match.potential_score(self.pick)
+        return round((base + bonus) * (BOOST_FACTOR if self.boost else 1), 1)
+
+    def max_points(self):
+        """Points if everything on this pick comes true."""
+        bonus = 0
+        if self.pick_method:
+            bonus += METHOD_BONUS
+            if self.pick_method == 'ko' and self.pick_round:
+                bonus += ROUND_BONUS
+        return self._total(bonus)
+
+    def bonus_earned(self):
+        m = self.match
+        if not m.result or self.pick != m.result or not m.result_method:
+            return 0
+        bonus = 0
+        if self.pick_method and self.pick_method == m.result_method:
+            bonus += METHOD_BONUS
+            if m.result_method == 'ko' and self.pick_round and self.pick_round == m.result_round:
+                bonus += ROUND_BONUS
+        return bonus
+
     def points(self):
         """Points earned by this pick (0 until the fight has a result)."""
         m = self.match
         if not m.result or self.pick != m.result:
             return 0.0
-        return m.potential_score(self.pick, boost=bool(self.boost))
+        return self._total(self.bonus_earned())
 
     __table_args__ = (
         db.UniqueConstraint('participant_id', 'match_id', name='uq_participant_match'),
@@ -428,7 +482,7 @@ def card_stats(pool, participant):
         if not pred:
             continue
         picked += 1
-        max_points += m.potential_score(pred.pick, boost=bool(pred.boost))
+        max_points += pred.max_points()
         if pred.boost:
             boost_match_id = m.id
         if m.favourite and pred.pick != m.favourite:
@@ -447,7 +501,7 @@ def pool_state_version(pool):
     """Cheap fingerprint of everything that should make open pages refresh."""
     parts = [pool.status, pool.name, str(len(pool.participants))]
     for m in pool.matches:
-        parts.append(f"{m.id}:{m.result or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
+        parts.append(f"{m.id}:{m.result or '-'}:{m.result_method or '-'}:{m.result_round or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
                      f"{m.multiplier}:{m.participant_a}:{m.participant_b}:{len(m.predictions)}")
     import hashlib
     return hashlib.sha1('|'.join(parts).encode('utf-8')).hexdigest()[:12]
@@ -563,8 +617,7 @@ def pool_view(pool_id):
     recent.insert(0, {'id': pool.id, 'name': pool.name, 'status': pool.status})
     session['recent_pools'] = recent[:5]
 
-    participants = sorted(pool.participants, key=lambda p: p.id)
-    colors = {p.id: AVATAR_COLORS[i % len(AVATAR_COLORS)] for i, p in enumerate(participants)}
+    standings, colors, has_bookies = build_standings(pool, me)
 
     # My predictions (Prediction objects, keyed by match id)
     my_preds = {pred.match_id: pred for pred in me.predictions} if me else {}
@@ -578,32 +631,6 @@ def pool_view(pool_id):
                 if pred.pick in by_side:
                     by_side[pred.pick].append(pred)
             picks[match.id] = by_side
-
-    # Standings: participants plus the Bookies ghost player
-    total = len(pool.matches)
-    has_bookies = any(m.favourite for m in pool.matches)
-    standings = []
-    for p in participants:
-        n_picked = len(p.predictions)
-        standings.append({
-            'key': f'p{p.id}', 'name': p.display_name, 'initial': (p.display_name[:1] or '?').upper(),
-            'color': colors[p.id], 'score': p.score(), 'is_me': bool(me and me.id == p.id),
-            'is_bookies': False, 'picked': n_picked, 'done': total > 0 and n_picked >= total,
-        })
-    if has_bookies and participants:
-        standings.append({
-            'key': 'bookies', 'name': 'The Bookies', 'initial': '%', 'color': BOOKIES_COLOR,
-            'score': bookies_score(pool), 'is_me': False, 'is_bookies': True,
-            'picked': total, 'done': True,
-        })
-    standings.sort(key=lambda r: (-r['score'], r['is_bookies'], r['name'].lower()))
-    rank = 0
-    prev_score = None
-    for i, row in enumerate(standings):
-        if row['score'] != prev_score:
-            rank = i + 1
-            prev_score = row['score']
-        row['rank'] = rank
 
     results_done = sum(1 for m in pool.matches if m.result)
     next_match = next((m for m in pool.matches if not m.result), None)
@@ -621,7 +648,106 @@ def pool_view(pool_id):
                            manager_name=pool_manager_name(pool),
                            can_result=bool(me or session.get(f'creator_{pool.id}')),
                            state_version=pool_state_version(pool),
-                           boost_factor=BOOST_FACTOR)
+                           boost_factor=BOOST_FACTOR, method_bonus=METHOD_BONUS,
+                           round_bonus=ROUND_BONUS, max_rounds=MAX_ROUNDS)
+
+
+def build_standings(pool, me=None):
+    """Ranked rows for everyone in the pool plus the Bookies ghost player."""
+    participants = sorted(pool.participants, key=lambda p: p.id)
+    colors = {p.id: AVATAR_COLORS[i % len(AVATAR_COLORS)] for i, p in enumerate(participants)}
+    total = len(pool.matches)
+    has_bookies = any(m.favourite for m in pool.matches)
+    rows = []
+    for p in participants:
+        n_picked = len(p.predictions)
+        rows.append({
+            'key': f'p{p.id}', 'name': p.display_name, 'initial': (p.display_name[:1] or '?').upper(),
+            'color': colors[p.id], 'score': p.score(), 'is_me': bool(me and me.id == p.id),
+            'is_bookies': False, 'picked': n_picked, 'done': total > 0 and n_picked >= total,
+        })
+    if has_bookies and participants:
+        rows.append({
+            'key': 'bookies', 'name': 'The Bookies', 'initial': '%', 'color': BOOKIES_COLOR,
+            'score': bookies_score(pool), 'is_me': False, 'is_bookies': True,
+            'picked': total, 'done': True,
+        })
+    rows.sort(key=lambda r: (-r['score'], r['is_bookies'], r['name'].lower()))
+    rank = 0
+    prev_score = None
+    for i, row in enumerate(rows):
+        if row['score'] != prev_score:
+            rank = i + 1
+            prev_score = row['score']
+        row['rank'] = rank
+    return rows, colors, has_bookies
+
+
+@app.route('/pool/<pool_id>/wrapped')
+def wrapped(pool_id):
+    """Fight Night Wrapped: a personal recap once every fight has a result."""
+    pool = get_pool_or_404(pool_id)
+    me = current_participant(pool_id)
+    if not me:
+        flash('Sign in to see your Wrapped.', 'error')
+        return redirect(url_for('signin', pool_id=pool_id))
+    if not pool.matches or not pool.all_results_entered:
+        flash('Your Wrapped is ready once every fight has a result.', 'error')
+        return redirect(url_for('pool_view', pool_id=pool_id))
+
+    standings, _colors, has_bookies = build_standings(pool, me)
+    mine = next(r for r in standings if r['is_me'])
+    humans = [r for r in standings if not r['is_bookies']]
+    human_rank = 1 + sum(1 for r in humans if r['score'] > mine['score'])
+    bookies = next((r for r in standings if r['is_bookies']), None)
+
+    preds = {p.match_id: p for p in me.predictions}
+    marks = []  # one per fight, in card order: 'boost' / 'right' / 'wrong' / 'none'
+    correct = 0
+    best = None
+    miss = None
+    for m in pool.matches:
+        pred = preds.get(m.id)
+        if not pred:
+            marks.append('none')
+            continue
+        pts = pred.points()
+        if pts > 0:
+            correct += 1
+            marks.append('boost' if pred.boost else 'right')
+            if best is None or pts > best['points']:
+                best = {'points': pts, 'winner': m.participant_a if pred.pick == 'a' else m.participant_b,
+                        'loser': m.participant_b if pred.pick == 'a' else m.participant_a,
+                        'boost': bool(pred.boost), 'bonus': pred.bonus_earned(), 'result_text': m.result_text,
+                        'underdog': bool(m.favourite and pred.pick != m.favourite),
+                        'odds': m.odds_a if pred.pick == 'a' else m.odds_b}
+        else:
+            marks.append('wrong')
+            lost = pred.max_points()
+            if m.result != 'draw' and (miss is None or lost > miss['points']):
+                miss = {'points': lost, 'pick': m.participant_a if pred.pick == 'a' else m.participant_b,
+                        'winner': m.participant_a if m.result == 'a' else m.participant_b,
+                        'boost': bool(pred.boost)}
+
+    # The result the pool saw coming the least
+    upset = None
+    n_humans = len(pool.participants)
+    for m in pool.matches:
+        if m.result not in ('a', 'b'):
+            continue
+        right = [p.participant.display_name for p in m.predictions if p.pick == m.result]
+        is_dog = bool(m.favourite and m.result != m.favourite)
+        key = (len(right), 0 if is_dog else 1)
+        if n_humans > 1 and len(right) < n_humans and (upset is None or key < upset['key']):
+            upset = {'key': key, 'winner': m.participant_a if m.result == 'a' else m.participant_b,
+                     'loser': m.participant_b if m.result == 'a' else m.participant_a,
+                     'right': right, 'wrong_count': len(m.predictions) - len(right),
+                     'i_was_right': me.display_name in right, 'result_text': m.result_text}
+
+    return render_template('wrapped.html', pool=pool, me=me, mine=mine, rank=human_rank,
+                           n_players=len(humans), correct=correct, picked=len(preds),
+                           total=len(pool.matches), marks=marks, best=best, miss=miss, upset=upset,
+                           bookies=bookies, winner=humans[0] if humans else None)
 
 
 @app.route('/pool/<pool_id>/state.json')
@@ -660,6 +786,22 @@ def save_pick(pool_id):
             pred = Prediction(participant_id=me.id, match_id=match.id, pick=pick, boost=False)
             db.session.add(pred)
 
+    if 'method' in data:
+        if not pred:
+            return jsonify({'ok': False, 'error': 'Pick a fighter first.'}), 400
+        method = data.get('method')
+        pred.pick_method = method if method in METHOD_LABELS else None
+        if pred.pick_method != 'ko':
+            pred.pick_round = None
+    if 'round' in data:
+        if not pred:
+            return jsonify({'ok': False, 'error': 'Pick a fighter first.'}), 400
+        try:
+            rnd = int(data.get('round'))
+        except (TypeError, ValueError):
+            rnd = None
+        pred.pick_round = rnd if (rnd and 1 <= rnd <= MAX_ROUNDS and pred.pick_method == 'ko') else None
+
     if 'boost' in data:
         want = data.get('boost') in (True, 'true', '1', 1, 'on')
         if want and not pred:
@@ -675,10 +817,8 @@ def save_pick(pool_id):
     db.session.refresh(me)
     stats = card_stats(pool, me)
     stats['ok'] = True
-    stats['potential'] = {
-        str(m.id): m.potential_score(p.pick, boost=bool(p.boost))
-        for m in pool.matches for p in [next((x for x in me.predictions if x.match_id == m.id), None)] if p
-    }
+    stats['potential'] = {str(p.match_id): p.max_points() for p in me.predictions}
+    stats['mine'] = {'method': pred.pick_method, 'round': pred.pick_round} if pred else None
     return jsonify(stats)
 
 
@@ -1393,6 +1533,13 @@ def enter_result(pool_id, match_id):
     if result in ('a', 'b', 'draw'):
         match.result = result
         match.revealed = True
+        method = request.form.get('method')
+        match.result_method = method if (result != 'draw' and method in METHOD_LABELS) else None
+        try:
+            rnd = int(request.form.get('round') or 0)
+        except ValueError:
+            rnd = 0
+        match.result_round = rnd if (match.result_method == 'ko' and 1 <= rnd <= MAX_ROUNDS) else None
         db.session.commit()
     else:
         flash('Invalid result.', 'error')
@@ -1410,6 +1557,8 @@ def clear_result(pool_id, match_id):
     if denied:
         return denied
     match.result = None
+    match.result_method = None
+    match.result_round = None
     if pool.status == 'finished':
         pool.status = 'locked'
     db.session.commit()
@@ -1720,6 +1869,10 @@ with app.app_context():
     _ensure_column('prediction', 'boost', 'BOOLEAN DEFAULT FALSE')
     _ensure_column('match', 'revealed', 'BOOLEAN DEFAULT FALSE')
     _ensure_column('pool', 'creator_participant_id', 'INTEGER')
+    _ensure_column('prediction', 'pick_method', 'VARCHAR(10)')
+    _ensure_column('prediction', 'pick_round', 'INTEGER')
+    _ensure_column('match', 'result_method', 'VARCHAR(10)')
+    _ensure_column('match', 'result_round', 'INTEGER')
 
 
 if __name__ == '__main__':

@@ -267,10 +267,15 @@ Implementation: `body.theme-olympics`, `body.theme-glory` CSS classes with CSS v
 - Installable (web app manifest + icons), stays signed in for a year
 - Fixed: sign-in toast unreadable, pick counts visible before lock, SQLAlchemy 2.1 driver default would break Postgres
 
-### Next up (round 2)
-- Method (+2) and round (+3) bonus picks
-- Fight Night Wrapped recap + poster share card, link previews for WhatsApp
-- Season table across events
+### Fight Night 2.0, round 2 ✅ DONE (December 2026)
+- Bonus picks: +2 for the method (KO/TKO or decision), +3 for the KO round; the boost doubles bonuses too
+- Results can record method and round (optional)
+- Fight Night Wrapped: personal recap slides at `/pool/<id>/wrapped` with a shareable poster (drawn on canvas)
+- "How scoring works" explainer on the pool page
+
+### Next up (round 3)
+- Import a whole Glory card in one tap; results suggested from Wikipedia
+- Push alerts, link previews for WhatsApp, season table across events
 
 ### Settings UX overhaul ✅ DONE (76798aa)
 - Two-tab layout on pool page (My Predictions + Pool)

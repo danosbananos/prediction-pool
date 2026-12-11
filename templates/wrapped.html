@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block title %}Wrapped · {{ pool.name }}{% endblock %}
+{% block header %}Fight Night Wrapped{% endblock %}
+{% block subheader %}{{ pool.name }}{% endblock %}
+
+{% block content %}
+{% set ordinal = {1: '1st', 2: '2nd', 3: '3rd'}.get(rank, rank ~ 'th') %}
+<div class="story" id="story" data-pool="{{ pool.name }}" data-name="{{ me.display_name }}" data-rank="{{ rank }}"
+     data-score="{{ '%.1f'|format(mine.score) }}" data-correct="{{ correct }}" data-total="{{ total }}"
+     data-marks="{{ marks|join(',') }}" data-stamp="{% if best and best.bonus %}Called the {{ 'KO' if 'KO' in best.result_text else 'decision' }}{% elif best and best.underdog %}Upset hunter{% elif rank == 1 %}Champion{% elif bookies and mine.score > bookies.score %}Beat the bookies{% else %}Fight night{% endif %}">
+    <div class="story-bars" aria-hidden="true"></div>
+
+    <section class="slide slide-red">
+        <div class="kicker">{{ me.display_name }}, your night in numbers</div>
+        <div class="slide-huge">{{ correct }}<span>/{{ total }}</span></div>
+        <div class="slide-title">Picks correct</div>
+        <p>{% if rank == 1 %}And you won the pool. Take a bow.{% else %}You finished {{ ordinal }} of {{ n_players }} with {{ '%.1f'|format(mine.score) }} points.{% endif %}</p>
+    </section>
+
+    {% if best %}
+    <section class="slide slide-gold">
+        <div class="kicker">Call of the night</div>
+        <div class="slide-title big">{{ best.winner }}</div>
+        {% if best.result_text %}<div class="slide-title">{{ best.result_text }}</div>{% endif %}
+        <div class="slide-badge">+{{ '%.1f'|format(best.points) }}</div>
+        <p>{% if best.boost %}Your Lock of the Night paid double. {% endif %}{% if best.bonus %}You called how it ended, too. {% endif %}{% if best.underdog and best.odds %}An underdog at {{ '%.2f'|format(best.odds) }}, and you saw it coming.{% elif not best.boost and not best.bonus %}Your biggest score of the night.{% endif %}</p>
+    </section>
+    {% endif %}
+
+    {% if upset %}
+    <section class="slide slide-blue">
+        <div class="kicker">The one that shook the pool</div>
+        <div class="slide-title big">{{ upset.winner }}</div>
+        <div class="slide-title">beat {{ upset.loser }}</div>
+        <p>{% if upset.right %}{{ upset.right|join(' and ') }} saw it coming{% if upset.i_was_right and upset.right|length == 1 %}. Just you{% endif %}.{% else %}Nobody in the pool saw it coming.{% endif %} {% if not upset.i_was_right and miss %}You had {{ miss.pick if miss.winner == upset.winner else upset.loser }}.{% endif %}</p>
+    </section>
+    {% endif %}
+
+    {% if bookies %}
+    <section class="slide slide-dark">
+        <div class="kicker lime">You vs the bookies</div>
+        <div class="slide-vs">
+            <div><div class="slide-num gold">{{ '%.1f'|format(mine.score) }}</div><div class="kicker">You</div></div>
+            <div class="slide-dash">–</div>
+            <div><div class="slide-num">{{ '%.1f'|format(bookies.score) }}</div><div class="kicker">Bookies</div></div>
+        </div>
+        <p>{% if mine.score > bookies.score %}Picking only favourites would have scored {{ '%.1f'|format(bookies.score) }}. You beat the house.{% elif mine.score == bookies.score %}Dead level with the house. Next time, take a risk.{% else %}The house wins this one. Favourites did the job tonight.{% endif %}</p>
+    </section>
+    {% endif %}
+
+    <section class="slide slide-poster">
+        <canvas id="poster" width="1080" height="1350" role="img" aria-label="Your fight night poster: {{ ordinal }} place, {{ '%.1f'|format(mine.score) }} points, {{ correct }} of {{ total }} correct"></canvas>
+        <div class="poster-actions">
+            <button type="button" class="btn btn-primary" id="share-poster">Share</button>
+            <a class="btn btn-outline" id="save-poster" download="fight-night.png">Save image</a>
+            <a class="btn btn-outline" href="{{ url_for('pool_view', pool_id=pool.id) }}">Back to pool</a>
+        </div>
+    </section>
+
+    <button type="button" class="story-nav story-prev" aria-label="Previous"></button>
+    <button type="button" class="story-nav story-next" aria-label="Next"></button>
+    <div class="story-hint kicker">Tap to continue</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+    var story = document.getElementById('story');
+    var slides = Array.prototype.slice.call(story.querySelectorAll('.slide'));
+    var bars = story.querySelector('.story-bars');
+    slides.forEach(function() { bars.appendChild(document.createElement('i')); });
+    var i = 0;
+    function show(n) {
+        i = Math.max(0, Math.min(slides.length - 1, n));
+        slides.forEach(function(s, k) { s.classList.toggle('active', k === i); });
+        Array.prototype.forEach.call(bars.children, function(b, k) { b.classList.toggle('on', k <= i); });
+        var last = i === slides.length - 1;
+        story.classList.toggle('at-end', last);
+        if (last) drawPoster();
+    }
+    story.querySelector('.story-next').addEventListener('click', function() { show(i + 1); });
+    story.querySelector('.story-prev').addEventListener('click', function() { show(i - 1); });
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'ArrowRight') show(i + 1);
+        if (e.key === 'ArrowLeft') show(i - 1);
+    });
+
+    var d = story.dataset, canvas = document.getElementById('poster'), drawn = false, blob = null;
+    function ordinal(n) { return n + (n === 1 ? 'ST' : n === 2 ? 'ND' : n === 3 ? 'RD' : 'TH'); }
+    function fitText(ctx, text, maxW, size, font) {
+        do { ctx.font = size + 'px ' + font; size -= 4; } while (ctx.measureText(text).width > maxW && size > 30);
+    }
+    function drawPoster() {
+        if (drawn) return; drawn = true;
+        var go = function() {
+            var c = canvas.getContext('2d'), W = 1080, H = 1350, IMPACT = 'Anton, Impact, sans-serif', COND = '"Barlow Condensed", Arial, sans-serif';
+            c.fillStyle = '#EDE6D6'; c.fillRect(0, 0, W, H);
+            c.fillStyle = 'rgba(11,11,11,0.10)';
+            for (var y = 0; y < H; y += 14) for (var x = (y / 14 % 2) * 7; x < W; x += 14) { c.beginPath(); c.arc(x, y, 2.2, 0, 6.3); c.fill(); }
+            c.fillStyle = '#D7261E'; c.beginPath(); c.moveTo(0, 0); c.lineTo(W, 0); c.lineTo(W, 150); c.lineTo(0, 230); c.fill();
+            c.fillStyle = '#EDE6D6'; c.font = '700 44px ' + COND; c.textBaseline = 'alphabetic';
+            c.fillText('PREDICTION / POOL', 70, 105);
+            c.textAlign = 'right'; c.fillText('FIGHT NIGHT', W - 70, 105); c.textAlign = 'left';
+            c.fillStyle = '#0B0B0B'; fitText(c, d.pool.toUpperCase(), W - 140, 170, IMPACT);
+            c.fillText(d.pool.toUpperCase(), 70, 420);
+            c.fillRect(70, 470, W - 140, 12);
+            c.font = '700 54px ' + COND; c.fillText(d.name.toUpperCase(), 70, 580);
+            c.fillStyle = '#D7261E'; c.font = '330px ' + IMPACT; c.fillText(ordinal(parseInt(d.rank, 10)), 60, 880);
+            c.fillStyle = '#0B0B0B'; c.textAlign = 'right';
+            c.font = '150px ' + IMPACT; c.fillText(d.score, W - 70, 760);
+            c.font = '700 54px ' + COND; c.fillText('POINTS', W - 70, 825);
+            c.fillText(d.correct + ' / ' + d.total + ' CORRECT', W - 70, 890); c.textAlign = 'left';
+            var marks = d.marks ? d.marks.split(',') : [], n = marks.length || 1, gap = 14;
+            var size = Math.min(110, (W - 140 - gap * (n - 1)) / n), colors = { right: '#2E9E4F', boost: '#E8B321', wrong: '#B8B0A0', none: '#D9D2C2' };
+            marks.forEach(function(m, k) { c.fillStyle = colors[m] || colors.none; c.fillRect(70 + k * (size + gap), 960, size, size); });
+            c.save(); c.translate(90, 1230); c.rotate(-0.07);
+            c.font = '80px ' + IMPACT; var stamp = d.stamp.toUpperCase(), w = c.measureText(stamp).width;
+            c.strokeStyle = '#D7261E'; c.lineWidth = 10; c.strokeRect(-24, -84, w + 48, 112);
+            c.fillStyle = '#D7261E'; c.fillText(stamp, 0, 0); c.restore();
+            canvas.toBlob(function(b) { blob = b; document.getElementById('save-poster').href = URL.createObjectURL(b); }, 'image/png');
+        };
+        if (document.fonts && document.fonts.load) {
+            Promise.all([document.fonts.load('100px Anton'), document.fonts.load('700 50px "Barlow Condensed"')]).then(go, go);
+        } else go();
+    }
+    document.getElementById('share-poster').addEventListener('click', function() {
+        var text = d.pool + ': ' + ordinal(parseInt(d.rank, 10)).toLowerCase() + ' place, ' + d.score + ' pts, ' + d.correct + '/' + d.total + ' correct';
+        if (blob && navigator.canShare) {
+            var file = new File([blob], 'fight-night.png', { type: 'image/png' });
+            if (navigator.canShare({ files: [file] })) { navigator.share({ files: [file], text: text }).catch(function() {}); return; }
+        }
+        if (navigator.share) { navigator.share({ text: text, url: location.origin + '/pool/{{ pool.id }}' }).catch(function() {}); return; }
+        document.getElementById('save-poster').click();
+    });
+    show(0);
+})();
+</script>
+{% endblock %}

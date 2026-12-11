@@ -68,6 +68,13 @@
 </div>
 {% endif %}
 
+{% if me and pool.matches and pool.all_results_entered and pool.status != 'open' %}
+<a class="wrapped-cta" href="{{ url_for('wrapped', pool_id=pool.id) }}">
+    <div><strong>Your Fight Night Wrapped</strong><span>Your night in five slides, with a poster to share.</span></div>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+</a>
+{% endif %}
+
 {# ---- Join call to action --------------------------------------------- #}
 {% if not me %}
 <div class="join-cta">
@@ -92,6 +99,18 @@
 {# TAB 1 — FIGHT NIGHT                                                 #}
 {# ================================================================== #}
 <div id="tab-predictions" class="tab-panel active">
+
+{% if pool.status == 'open' and pool.matches %}
+<details class="howto">
+    <summary>How scoring works</summary>
+    <ul>
+        <li><strong>Pick the winner:</strong> you score the odds × the fight's multiplier.</li>
+        <li><strong>Call how it ends:</strong> +{{ method_bonus }} for KO/TKO or decision, +{{ round_bonus }} more for the right KO round.</li>
+        <li><strong>Lock of the Night:</strong> boost one pick to double everything it scores.</li>
+        <li><strong>Sealed picks:</strong> nobody sees your picks until that fight walks out.</li>
+    </ul>
+</details>
+{% endif %}
 
 {# ---- Your card vs the bookies (while picks are open) ----------------- #}
 {% if me and pool.status == 'open' and pool.matches %}
@@ -157,7 +176,7 @@
 {% set is_next = pool.status == 'locked' and next_match and next_match.id == match.id %}
 <article class="fight{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
          id="fight-{{ match.id }}" data-match="{{ match.id }}" data-result="{{ match.result or '' }}" data-revealed="{{ '1' if match.picks_visible else '0' }}"
-         data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}"
+         data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}" data-result-text="{{ match.result_text }}"
          data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
     <header class="fight-top">
         <span class="kicker muted">Fight {{ loop.index }}</span>
@@ -175,12 +194,29 @@
 
     {# --- While open: boost + potential points --- #}
     {% if interactive %}
+    <div class="method-pick{% if not my_pred %} is-hidden{% endif %}" data-method="{{ my_pred.pick_method if my_pred and my_pred.pick_method else '' }}" data-round="{{ my_pred.pick_round if my_pred and my_pred.pick_round else '' }}">
+        <div class="method-row">
+            <span class="kicker muted">How does it end? <span class="gold">+{{ method_bonus }}</span></span>
+            <div class="chips">
+                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'ko' %} on{% endif %}" data-method="ko" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'ko' else 'false' }}">KO / TKO</button>
+                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'dec' %} on{% endif %}" data-method="dec" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'dec' else 'false' }}">Decision</button>
+            </div>
+        </div>
+        <div class="method-row round-row{% if not (my_pred and my_pred.pick_method == 'ko') %} is-hidden{% endif %}">
+            <span class="kicker muted">Round <span class="gold">+{{ round_bonus }}</span></span>
+            <div class="chips">
+                {% for r in range(1, max_rounds + 1) %}
+                <button type="button" class="opt-chip round-chip{% if my_pred and my_pred.pick_round == r %} on{% endif %}" data-round="{{ r }}" aria-pressed="{{ 'true' if my_pred and my_pred.pick_round == r else 'false' }}" aria-label="Round {{ r }}">{{ r }}</button>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
     <footer class="fight-foot">
         <button type="button" class="boost-btn{% if my_pred and my_pred.boost %} on{% endif %}" aria-pressed="{{ 'true' if my_pred and my_pred.boost else 'false' }}">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
             <span class="boost-label">{% if my_pred and my_pred.boost %}Lock of the Night ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
         </button>
-        <span class="potential"><span class="potential-num">{% if my_pred %}+{{ '%.1f'|format(match.potential_score(my_pred.pick, my_pred.boost)) }}{% endif %}</span><small>{% if my_pred %} pts if right{% else %}Tap a fighter{% endif %}</small></span>
+        <span class="potential"><span class="potential-num">{% if my_pred %}+{{ '%.1f'|format(my_pred.max_points()) }}{% endif %}</span><small>{% if my_pred %} max pts{% else %}Tap a fighter{% endif %}</small></span>
     </footer>
     {% endif %}
 
@@ -194,6 +230,7 @@
                 <span class="pick-chip{% if match.result == side %} right{% elif match.result %} wrong{% endif %}" style="--i: {{ loop.index0 }}">
                     <span class="avatar avatar-sm" style="background: {{ colors.get(pred.participant_id, '#555') }}">{{ pred.participant.display_name[:1]|upper }}</span>
                     <span class="pick-chip-name">{{ pred.participant.display_name }}</span>
+                    {% if pred.method_text %}<span class="pick-chip-method">{{ pred.method_text }}</span>{% endif %}
                     {% if pred.boost %}<svg class="pick-chip-bolt" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Boosted"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>{% endif %}
                     {% if match.result == side %}<span class="pick-chip-pts">+{{ '%.1f'|format(pred.points()) }}</span>{% endif %}
                 </span>
@@ -210,7 +247,7 @@
         {% else %}
         <div class="sealed">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-            <span>Picks sealed{% if my_pred %} · you have {{ match.participant_a if my_pred.pick == 'a' else match.participant_b }}{% endif %}</span>
+            <span>Picks sealed{% if my_pred %} · you have {{ match.participant_a if my_pred.pick == 'a' else match.participant_b }}{% if my_pred.method_text %} by {{ my_pred.method_text }}{% endif %}{% endif %}</span>
             {% if can_result %}
             <form method="post" action="{{ url_for('reveal_match', pool_id=pool.id, match_id=match.id) }}">
                 <button type="submit" class="btn-walkout">Walkout: unlock picks</button>
@@ -221,7 +258,7 @@
 
         {% if match.result %}
         <div class="result-line">
-            <span>{% if match.result == 'draw' %}Draw · no points{% else %}<strong>{{ match.participant_a if match.result == 'a' else match.participant_b }}</strong> wins{% endif %}</span>
+            <span>{% if match.result == 'draw' %}Draw · no points{% else %}<strong>{{ match.participant_a if match.result == 'a' else match.participant_b }}</strong> wins{% if match.result_text %} · {{ match.result_text }}{% endif %}{% endif %}</span>
             {% if my_pred %}
                 {% if my_pred.points() > 0 %}<span class="result-pts right">+{{ '%.1f'|format(my_pred.points()) }} for you</span>
                 {% else %}<span class="result-pts wrong">no points for you</span>{% endif %}
@@ -232,25 +269,37 @@
         {% if can_result %}
         <details class="result-entry">
             <summary>{% if match.result %}Change result{% else %}Enter result{% endif %}</summary>
-            <div class="result-entry-btns">
-                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
-                    <input type="hidden" name="result" value="a">
-                    <button type="submit" class="btn-result btn-result-a">{{ match.participant_a }} wins</button>
-                </form>
-                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
-                    <input type="hidden" name="result" value="b">
-                    <button type="submit" class="btn-result btn-result-b">{{ match.participant_b }} wins</button>
-                </form>
-                <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}">
-                    <input type="hidden" name="result" value="draw">
-                    <button type="submit" class="btn-result">Draw</button>
-                </form>
-                {% if match.result %}
-                <form method="post" action="{{ url_for('clear_result', pool_id=pool.id, match_id=match.id) }}">
-                    <button type="submit" class="btn-result">Clear result</button>
-                </form>
-                {% endif %}
-            </div>
+            <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}" class="result-form">
+                <div class="result-group">
+                    <span class="kicker muted">Winner</span>
+                    <div class="chips">
+                        <label class="radio-chip radio-a"><input type="radio" name="result" value="a" required {% if match.result == 'a' %}checked{% endif %}><span>{{ match.participant_a }}</span></label>
+                        <label class="radio-chip radio-b"><input type="radio" name="result" value="b" {% if match.result == 'b' %}checked{% endif %}><span>{{ match.participant_b }}</span></label>
+                        <label class="radio-chip"><input type="radio" name="result" value="draw" {% if match.result == 'draw' %}checked{% endif %}><span>Draw</span></label>
+                    </div>
+                </div>
+                <div class="result-group result-method">
+                    <span class="kicker muted">How</span>
+                    <div class="chips">
+                        <label class="radio-chip"><input type="radio" name="method" value="ko" {% if match.result_method == 'ko' %}checked{% endif %}><span>KO / TKO</span></label>
+                        <label class="radio-chip"><input type="radio" name="method" value="dec" {% if match.result_method == 'dec' %}checked{% endif %}><span>Decision</span></label>
+                    </div>
+                </div>
+                <div class="result-group result-round">
+                    <span class="kicker muted">Round</span>
+                    <div class="chips">
+                        {% for r in range(1, max_rounds + 1) %}
+                        <label class="radio-chip round-chip"><input type="radio" name="round" value="{{ r }}" {% if match.result_round == r %}checked{% endif %}><span>{{ r }}</span></label>
+                        {% endfor %}
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Save result</button>
+            </form>
+            {% if match.result %}
+            <form method="post" action="{{ url_for('clear_result', pool_id=pool.id, match_id=match.id) }}" class="result-clear">
+                <button type="submit" class="btn-result">Clear result</button>
+            </form>
+            {% endif %}
         </details>
         {% endif %}
     {% endif %}
@@ -553,7 +602,7 @@ function applyStats(j) {
         var pot = f.querySelector('.potential');
         if (pot && j.potential && j.potential[id] !== undefined) {
             pot.querySelector('.potential-num').textContent = '+' + j.potential[id].toFixed(1);
-            pot.querySelector('small').textContent = ' pts if right';
+            pot.querySelector('small').textContent = ' max pts';
         }
     });
     var bs = document.getElementById('boost-status');
@@ -579,6 +628,7 @@ document.querySelectorAll('.fight').forEach(function(fight) {
             btn.classList.add('slam');
             btn.setAttribute('aria-pressed', 'true');
             if (navigator.vibrate) navigator.vibrate(25);
+            if (mp) mp.classList.remove('is-hidden');
             postPick({ match_id: matchId, pick: pick }).then(applyStats).catch(function(err) {
                 corners.forEach(function(c) { c.classList.remove('picked', 'slam'); });
                 if (before) before.classList.add('picked');
@@ -586,6 +636,36 @@ document.querySelectorAll('.fight').forEach(function(fight) {
             });
         });
     });
+    var mp = fight.querySelector('.method-pick');
+    if (mp) {
+        var renderMethod = function() {
+            mp.querySelectorAll('[data-method].opt-chip').forEach(function(c) {
+                var on = c.dataset.method === mp.dataset.method;
+                c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            mp.querySelector('.round-row').classList.toggle('is-hidden', mp.dataset.method !== 'ko');
+            mp.querySelectorAll('.round-chip').forEach(function(c) {
+                var on = c.dataset.round === mp.dataset.round;
+                c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+        };
+        mp.querySelectorAll('.opt-chip').forEach(function(chip) {
+            chip.addEventListener('click', function() {
+                var payload = { match_id: matchId };
+                if (chip.dataset.round) {
+                    payload.round = mp.dataset.round === chip.dataset.round ? null : parseInt(chip.dataset.round, 10);
+                } else {
+                    payload.method = mp.dataset.method === chip.dataset.method ? null : chip.dataset.method;
+                }
+                postPick(payload).then(function(j) {
+                    mp.dataset.method = (j.mine && j.mine.method) || '';
+                    mp.dataset.round = (j.mine && j.mine.round) ? String(j.mine.round) : '';
+                    renderMethod();
+                    applyStats(j);
+                }).catch(function(err) { toast(err.message, 'error'); });
+            });
+        });
+    }
     var boost = fight.querySelector('.boost-btn');
     if (boost) {
         boost.addEventListener('click', function() {
@@ -678,7 +758,7 @@ function showSplash(kicker, headline, sub, good) {
         var pts = parseFloat(f.dataset.myPoints || '0');
         var mine = f.dataset.myPick;
         var sub = !mine ? '' : (pts > 0 ? '+' + pts.toFixed(1) + ' points for you' : 'No points for you this time');
-        showSplash('Result', r === 'draw' ? 'Draw' : name + ' wins', sub, pts > 0);
+        showSplash(f.dataset.resultText ? 'Result · ' + f.dataset.resultText : 'Result', r === 'draw' ? 'Draw' : name + ' wins', sub, pts > 0);
     }
 
     // Standings: slide rows from their old spot, count scores up, show movement
@@ -737,6 +817,9 @@ window.addEventListener('pagehide', takeSnapshot);
 if (window.location.hash === '#tab-pool') {
     switchTab('tab-pool');
 }
+window.addEventListener('hashchange', function() {
+    if (window.location.hash === '#tab-pool' || window.location.hash === '#tab-predictions') switchTab(window.location.hash.slice(1));
+});
 
 // --- Fighter Autocomplete ---
 var poolId = '{{ pool.id }}';
