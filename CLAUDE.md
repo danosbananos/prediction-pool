@@ -31,6 +31,7 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Glory card import + result suggestions:** `Pool.glory_event_id` links a pool to a Glory event; `Match.glory_fight_id` links a fight. `/pool/<id>/import` previews the card (TBD tournament slots are skipped and can be imported later). `/pool/<id>/suggestions.json` returns results spotted at Glory (post-fight stats) or Wikipedia; they are never saved automatically, someone in the pool confirms with one tap.
 - **Late fights:** a match added while the pool is locked gets `Match.late`; its picks stay open (`Match.picks_open`) until its walkout or result. Used for Grand Prix semi-finals and finals. No boost changes after lock.
 - **Link previews:** Open Graph tags in `base.html` (`og` block, overridden per pool) with `static/og.jpg`.
+- **Push alerts:** Web Push via `pywebpush` (the one non-stdlib HTTP dependency). VAPID keys are generated once and stored in `AppSetting`; browsers subscribe per participant (`PushSubscription`), service worker at `/sw.js`. `notify_pool()` sends in a background thread on lock, walkout, result, late fights and finish, and never blocks or breaks a request. iPhones only get alerts when the app is added to the Home Screen.
 - **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
 
 ## File Structure
