@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block title %}Import card — {{ pool.name }}{% endblock %}
+{% block header %}{% if event %}{{ event.title }}{% else %}Pick an event{% endif %}{% endblock %}
+{% block subheader %}{% if event %}{{ event.date_label }}{% if event.venue or event.city %} · {{ [event.venue, event.city]|select|join(', ') }}{% endif %}{% else %}Pull the whole fight card straight from Glory.{% endif %}{% endblock %}
+
+{% block content %}
+<a href="{{ url_for('pool_view', pool_id=pool.id) }}#tab-pool" class="imp-back">&larr; Back to {{ pool.name }}</a>
+
+{% if not event %}
+    {% if events %}
+    <div class="event-list">
+        {% for e in events %}
+        <a class="event-item" href="{{ url_for('import_card', pool_id=pool.id, event=e.id) }}">
+            <div>
+                <div class="event-item-title">{{ e.title }}</div>
+                <div class="event-item-sub">{{ e.date_label }}{% if e.city %} · {{ e.city }}{% endif %}</div>
+            </div>
+            {% if e.upcoming %}<span class="chip chip-xs chip-boost">Upcoming</span>{% else %}<span class="chip chip-xs">Past</span>{% endif %}
+        </a>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p class="mt-2" style="color: var(--text-muted);">Could not reach Glory right now. Try again in a minute, or add fights by hand.</p>
+    {% endif %}
+{% else %}
+<form method="post" action="{{ url_for('import_card', pool_id=pool.id) }}" id="import-form">
+    <input type="hidden" name="event" value="{{ event.id }}">
+
+    <p class="imp-intro">Untick what you want to skip, set a multiplier for the big ones, and type the odds if you have them. Fights run in the order of the night.</p>
+
+    {% set ns = namespace(program='') %}
+    {% for f in fights %}
+    {% if f.program != ns.program %}
+        {% set ns.program = f.program %}
+        <div class="kicker gold imp-program">{{ f.program }}</div>
+    {% endif %}
+    {% set fid = f.glory_fight_id %}
+    {% set usable = not f.tbd and not f.imported and fid %}
+    <div class="imp-fight{% if not usable %} imp-off{% endif %}" data-fight>
+        <label class="imp-head">
+            <input type="checkbox" name="use_{{ fid }}" value="1" {% if usable %}checked{% else %}disabled{% endif %} class="imp-check">
+            <span class="imp-names">
+                {% if f.tbd %}To be decided on the night
+                {% else %}<span class="imp-a">{{ f.name_a }}</span> <span class="imp-vs">vs</span> <span class="imp-b">{{ f.name_b }}</span>{% endif %}
+            </span>
+        </label>
+        <div class="imp-meta">
+            {% if f.label %}<span>{{ f.label }}</span>{% endif %}
+            {% if f.imported %}<span class="gold">Already in your pool</span>{% endif %}
+            {% if f.tbd %}<span>Add it later, once the fighters are known</span>{% endif %}
+        </div>
+        {% if usable %}
+        <div class="imp-row">
+            <label class="imp-field">
+                <span class="kicker muted">Odds {{ f.name_a.split(' ')[-1] }}</span>
+                <input type="text" inputmode="decimal" name="odds_a_{{ fid }}" placeholder="1.50" autocomplete="off" pattern="[0-9]+([.,][0-9]+)?">
+            </label>
+            <label class="imp-field">
+                <span class="kicker muted">Odds {{ f.name_b.split(' ')[-1] }}</span>
+                <input type="text" inputmode="decimal" name="odds_b_{{ fid }}" placeholder="2.60" autocomplete="off" pattern="[0-9]+([.,][0-9]+)?">
+            </label>
+            <div class="imp-field imp-mult">
+                <span class="kicker muted">Multiplier</span>
+                <div class="stepper">
+                    <button type="button" data-step="-1" aria-label="Lower multiplier">&minus;</button>
+                    <input type="number" name="mult_{{ fid }}" value="{{ f.default_multiplier }}" min="1" max="10" readonly aria-label="Multiplier">
+                    <button type="button" data-step="1" aria-label="Raise multiplier">+</button>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+    {% endfor %}
+
+    <div class="imp-bar">
+        <button type="submit" class="btn btn-primary btn-full" id="import-submit">Add fights to the pool</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .imp-back { font-size: 0.85rem; display: inline-block; margin-bottom: 0.8rem; }
+    .imp-intro { color: var(--text-muted); font-size: 0.9rem; margin-bottom: 0.4rem; }
+    .imp-program { margin: 1.2rem 0 0.5rem; }
+    .imp-fight { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0.8rem; margin-bottom: 0.6rem; }
+    .imp-fight.imp-off { opacity: 0.55; }
+    .imp-fight.imp-skip .imp-row { display: none; }
+    .imp-fight.imp-skip .imp-names { color: var(--text-muted); text-decoration: line-through; }
+    .imp-head { display: flex; align-items: center; gap: 0.7rem; cursor: pointer; margin: 0; min-height: 32px; }
+    .imp-check { width: 22px; height: 22px; accent-color: var(--crimson); flex: none; margin: 0; }
+    .imp-names { font-family: var(--font-condensed); font-weight: 700; font-size: 1.08rem; line-height: 1.2; text-transform: none; letter-spacing: 0; color: var(--text); }
+    .imp-vs { color: var(--text-dim); font-weight: 600; font-size: 0.85rem; padding: 0 0.15rem; }
+    .imp-meta { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; font-size: 0.78rem; color: var(--text-muted); margin: 0.2rem 0 0 calc(22px + 0.7rem); }
+    .imp-meta:empty { display: none; }
+    .imp-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.6rem; margin-top: 0.7rem; align-items: end; }
+    .imp-field { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; min-width: 0; }
+    .imp-field .kicker { font-size: 0.66rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .imp-field input[type=text] { margin: 0; min-height: 44px; font-variant-numeric: tabular-nums; }
+    .stepper { display: flex; align-items: stretch; border: 1px solid var(--border-light); border-radius: 8px; overflow: hidden; min-height: 44px; }
+    .stepper button { width: 38px; background: var(--bg-surface); color: var(--text); border: 0; font-size: 1.15rem; cursor: pointer; }
+    .stepper input { width: 34px; text-align: center; border: 0; margin: 0; padding: 0; background: transparent; color: var(--gold); font-weight: 700; -moz-appearance: textfield; }
+    .stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .imp-bar { position: sticky; bottom: 0; padding: 0.8rem 0 calc(0.8rem + env(safe-area-inset-bottom)); background: linear-gradient(to top, var(--bg-dark, #07070A) 70%, transparent); margin-top: 0.6rem; }
+    .event-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .event-item { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.85rem 0.9rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; color: var(--text); }
+    .event-item:hover { border-color: var(--border-light); color: var(--text); }
+    .event-item-title { font-family: var(--font-condensed); font-weight: 700; font-size: 1.1rem; }
+    .event-item-sub { color: var(--text-muted); font-size: 0.82rem; }
+</style>
+<script>
+(function() {
+    var form = document.getElementById('import-form');
+    if (!form) return;
+    var submit = document.getElementById('import-submit');
+    function refresh() {
+        var n = 0;
+        form.querySelectorAll('[data-fight]').forEach(function(card) {
+            var box = card.querySelector('.imp-check');
+            var on = box.checked && !box.disabled;
+            card.classList.toggle('imp-skip', !box.disabled && !box.checked);
+            if (on) n++;
+        });
+        submit.textContent = n ? 'Add ' + n + ' fight' + (n === 1 ? '' : 's') + ' to the pool' : 'Nothing selected';
+        submit.disabled = !n;
+    }
+    form.addEventListener('change', refresh);
+    form.addEventListener('click', function(e) {
+        var btn = e.target.closest('[data-step]');
+        if (!btn) return;
+        var input = btn.parentNode.querySelector('input');
+        input.value = Math.min(10, Math.max(1, (parseInt(input.value, 10) || 1) + parseInt(btn.dataset.step, 10)));
+    });
+    form.addEventListener('submit', function() { submit.disabled = true; submit.textContent = 'Adding fights…'; });
+    refresh();
+})();
+</script>
+{% endblock %}
