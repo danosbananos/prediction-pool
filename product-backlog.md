@@ -283,8 +283,11 @@ Implementation: `body.theme-olympics`, `body.theme-glory` CSS classes with CSS v
 - Late fights: add Grand Prix semi-finals/final (or any fight) while the pool is locked; picks for those stay open until the walkout
 - Link previews (Open Graph) with a share image for WhatsApp
 
+### Fight Night 2.0, round 3c ✅ DONE (December 2026)
+- Push alerts: walkout, result (with your points and rank), lock, new late fights, final standings
+
 ### Next up
-- Push alerts, season table across events
+- Season table across events
 
 ### Settings UX overhaul ✅ DONE (76798aa)
 - Two-tab layout on pool page (My Predictions + Pool)

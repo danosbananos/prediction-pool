@@ -205,6 +205,7 @@ class Participant(db.Model):
     pin_hash = db.Column(db.String(256), nullable=False)
     joined_at = db.Column(db.DateTime, default=datetime.utcnow)
     predictions = db.relationship('Prediction', backref='participant', cascade='all, delete-orphan')
+    push_subscriptions = db.relationship('PushSubscription', cascade='all, delete-orphan')
 
     def check_pin(self, pin):
         return check_password_hash(self.pin_hash, pin)
@@ -291,9 +292,118 @@ class Fighter(db.Model):
     last_synced      = db.Column(db.DateTime)
 
 
+class AppSetting(db.Model):
+    """Small key/value store (e.g. the keys used to sign push messages)."""
+    key = db.Column(db.String(60), primary_key=True)
+    value = db.Column(db.Text, nullable=False)
+
+
+class PushSubscription(db.Model):
+    """A browser that asked for fight alerts, for one participant."""
+    id = db.Column(db.Integer, primary_key=True)
+    participant_id = db.Column(db.Integer, db.ForeignKey('participant.id'), nullable=False, index=True)
+    endpoint = db.Column(db.Text, nullable=False)
+    p256dh = db.Column(db.String(200), nullable=False)
+    auth = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+# ---- Push alerts (Web Push). Everything here fails soft: the game never depends on it.
+
+def _vapid_keys():
+    """(private key PEM, public key for the browser) - created once and kept in the database."""
+    import base64
+    from py_vapid import Vapid02
+    from cryptography.hazmat.primitives import serialization
+    row = db.session.get(AppSetting, 'vapid_private_pem')
+    if not row:
+        vapid = Vapid02()
+        vapid.generate_keys()
+        try:
+            db.session.add(AppSetting(key='vapid_private_pem', value=vapid.private_pem().decode()))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()  # another worker was first
+        row = db.session.get(AppSetting, 'vapid_private_pem')
+    vapid = Vapid02.from_pem(row.value.encode())
+    raw = vapid.public_key.public_bytes(serialization.Encoding.X962,
+                                        serialization.PublicFormat.UncompressedPoint)
+    return row.value, base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
+
+
+def _send_pushes(jobs, contact):
+    """jobs: [(subscription id, subscription info, payload dict)] - runs in a background thread."""
+    import json as _json
+    try:
+        from pywebpush import webpush, WebPushException
+        from py_vapid import Vapid02
+    except Exception:
+        return
+    with app.app_context():
+        try:
+            private_pem, _ = _vapid_keys()
+            vapid = Vapid02.from_pem(private_pem.encode())
+        except Exception:
+            logger.exception('Push keys unavailable')
+            return
+        dead = []
+        for sub_id, info, payload in jobs:
+            try:
+                webpush(subscription_info=info, data=_json.dumps(payload), vapid_private_key=vapid,
+                        vapid_claims={'sub': contact}, ttl=3600, timeout=8)
+            except WebPushException as exc:
+                status = getattr(getattr(exc, 'response', None), 'status_code', None)
+                if status in (404, 410):
+                    dead.append(sub_id)
+                else:
+                    logger.warning('Push failed (%s)', status)
+            except Exception:
+                logger.warning('Push failed', exc_info=True)
+        if dead:
+            try:
+                PushSubscription.query.filter(PushSubscription.id.in_(dead)).delete(synchronize_session=False)
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
+
+def notify_pool(pool, title, body, skip_participant_id=None, anchor='', per_participant=None):
+    """Send a fight alert to everyone in the pool who turned alerts on.
+
+    per_participant: optional function(participant) -> extra text appended to the body."""
+    try:
+        people = {p.id: p for p in pool.participants if p.id != skip_participant_id}
+        if not people:
+            return
+        subs = PushSubscription.query.filter(PushSubscription.participant_id.in_(list(people))).all()
+        if not subs:
+            return
+        url = url_for('pool_view', pool_id=pool.id) + anchor
+        jobs = []
+        for sub in subs:
+            text = body
+            if per_participant:
+                extra = per_participant(people[sub.participant_id])
+                if extra:
+                    text = f'{body} {extra}'.strip()
+            jobs.append((sub.id, {'endpoint': sub.endpoint, 'keys': {'p256dh': sub.p256dh, 'auth': sub.auth}},
+                         {'title': title, 'body': text, 'url': url, 'tag': f'pool-{pool.id}'}))
+        import threading
+        contact = request.url_root.rstrip('/')
+        if contact.startswith('http://'):
+            contact = 'https://' + contact[len('http://'):]
+        threading.Thread(target=_send_pushes, args=(jobs, contact), daemon=True).start()
+    except Exception:
+        logger.exception('Could not queue push alerts')
+
+
+def _ordinal(n):
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
 
 def get_pool_or_404(pool_id):
     pool = db.session.get(Pool, pool_id)
@@ -1096,6 +1206,9 @@ def add_match(pool_id):
             except Exception:
                 db.session.rollback()
 
+    if match.late:
+        notify_pool(pool, f'New fight: {match.participant_a} vs {match.participant_b}',
+                    'Pick now. Picks close at the walkout.', anchor=f'#fight-{match.id}')
     flash(f'Match added: {match.participant_a} vs {match.participant_b} (×{multiplier})', 'success')
     if not_found:
         flash(f'Could not find data for: {", ".join(not_found)}. You can enter it manually in the Pool tab.', 'error')
@@ -1581,6 +1694,9 @@ def import_card(pool_id):
     for i, m in enumerate(ordered):
         m.order = i
     db.session.commit()
+    if added and pool.status == 'locked':
+        notify_pool(pool, f'{added} new fight{"s" if added != 1 else ""} to pick',
+                    'Fighters are known. Pick now, picks close at the walkout.')
     if added:
         flash(f'{added} fight{"s" if added != 1 else ""} added from {event["title"]}.', 'success')
     else:
@@ -1658,6 +1774,9 @@ def lock_pool(pool_id):
         return denied
     pool.status = 'locked'
     db.session.commit()
+    me = current_participant(pool_id)
+    notify_pool(pool, f'{pool.name}: picks are locked', 'Fight night is on. Picks unlock fight by fight.',
+                skip_participant_id=me.id if me else None)
     flash('Pool locked. Picks unlock fight by fight.', 'success')
     return redirect(url_for('pool_view', pool_id=pool_id))
 
@@ -1689,6 +1808,12 @@ def finish_pool(pool_id):
         return redirect(url_for('pool_view', pool_id=pool_id))
     pool.status = 'finished'
     db.session.commit()
+    rows, _, _ = build_standings(pool)
+    champs = [r['name'] for r in rows if r['rank'] == 1 and not r['is_bookies']] or \
+             [r['name'] for r in rows if not r['is_bookies']][:1]
+    me = current_participant(pool_id)
+    notify_pool(pool, f'{pool.name}: final standings', f"{' & '.join(champs)} wins the pool. Your Wrapped is ready.",
+                skip_participant_id=me.id if me else None)
     flash('Pool finished! Final standings are in.', 'success')
     return redirect(url_for('pool_view', pool_id=pool_id))
 
@@ -1718,8 +1843,14 @@ def reveal_match(pool_id, match_id):
     denied = _result_guard(pool)
     if denied:
         return denied
+    was_revealed = match.revealed
     match.revealed = True
     db.session.commit()
+    if not was_revealed and not match.result:
+        me = current_participant(pool_id)
+        notify_pool(pool, f'Walkout: {match.participant_a} vs {match.participant_b}',
+                    'Picks are unlocked. See who has who.',
+                    skip_participant_id=me.id if me else None, anchor=f'#fight-{match.id}')
     return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
 
 
@@ -1735,6 +1866,7 @@ def enter_result(pool_id, match_id):
 
     result = request.form.get('result')
     if result in ('a', 'b', 'draw'):
+        before = (match.result, match.result_method, match.result_round)
         match.result = result
         match.revealed = True
         method = request.form.get('method')
@@ -1745,10 +1877,33 @@ def enter_result(pool_id, match_id):
             rnd = 0
         match.result_round = rnd if (match.result_method == 'ko' and 1 <= rnd <= MAX_ROUNDS) else None
         db.session.commit()
+        if before != (match.result, match.result_method, match.result_round):
+            _notify_result(pool, match)
     else:
         flash('Invalid result.', 'error')
 
     return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
+
+
+def _notify_result(pool, match):
+    if match.result == 'draw':
+        title = f'Draw: {match.participant_a} vs {match.participant_b}'
+    else:
+        winner = match.participant_a if match.result == 'a' else match.participant_b
+        title = f'{winner} wins' + (f' · {match.result_text}' if match.result_text else '')
+    rows, _, _ = build_standings(pool)
+    rank = {r['key']: r['rank'] for r in rows}
+    preds = {p.participant_id: p for p in match.predictions}
+
+    def personal(participant):
+        pred = preds.get(participant.id)
+        pts = pred.points() if pred else 0
+        gain = f'+{pts:.1f} for you.' if pts > 0 else 'No points for you.'
+        return f"{gain} You are {_ordinal(rank.get(f'p{participant.id}', 0))}."
+
+    me = current_participant(pool.id)
+    notify_pool(pool, title, '', skip_participant_id=me.id if me else None,
+                anchor=f'#fight-{match.id}', per_participant=personal)
 
 
 @app.route('/pool/<pool_id>/result/<int:match_id>/clear', methods=['POST'])
@@ -1971,6 +2126,77 @@ def fighter_delete(fighter_id):
 # ---------------------------------------------------------------------------
 # Routes — Installable web app (Add to Home Screen)
 # ---------------------------------------------------------------------------
+
+@app.route('/sw.js')
+def service_worker():
+    from flask import Response
+    js = """
+self.addEventListener('install', function() { self.skipWaiting(); });
+self.addEventListener('activate', function(e) { e.waitUntil(self.clients.claim()); });
+self.addEventListener('push', function(e) {
+    var d = {};
+    try { d = e.data.json(); } catch (err) { d = { title: 'Prediction Pool', body: e.data ? e.data.text() : '' }; }
+    e.waitUntil(self.registration.showNotification(d.title || 'Prediction Pool', {
+        body: d.body || '', icon: '/static/icon-192.png', badge: '/static/icon-192.png',
+        tag: d.tag, renotify: true, data: { url: d.url || '/' }
+    }));
+});
+self.addEventListener('notificationclick', function(e) {
+    e.notification.close();
+    var url = (e.notification.data && e.notification.data.url) || '/';
+    e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(list) {
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].url.indexOf(url.split('#')[0]) !== -1 && 'focus' in list[i]) { list[i].navigate(url); return list[i].focus(); }
+        }
+        return self.clients.openWindow(url);
+    }));
+});
+"""
+    resp = Response(js, mimetype='application/javascript')
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
+@app.route('/push/key')
+def push_key():
+    try:
+        _, public = _vapid_keys()
+    except Exception:
+        logger.exception('Push keys unavailable')
+        return jsonify({'key': None}), 503
+    return jsonify({'key': public})
+
+
+@app.route('/pool/<pool_id>/push/subscribe', methods=['POST'])
+def push_subscribe(pool_id):
+    get_pool_or_404(pool_id)
+    me = current_participant(pool_id)
+    if not me:
+        return jsonify({'ok': False}), 403
+    data = request.get_json(silent=True) or {}
+    keys = data.get('keys') or {}
+    endpoint = data.get('endpoint') or ''
+    if not endpoint.startswith('https://') or len(endpoint) > 2000 or not keys.get('p256dh') or not keys.get('auth'):
+        return jsonify({'ok': False}), 400
+    sub = PushSubscription.query.filter_by(participant_id=me.id, endpoint=endpoint).first()
+    if not sub:
+        sub = PushSubscription(participant_id=me.id, endpoint=endpoint)
+        db.session.add(sub)
+    sub.p256dh = keys['p256dh'][:200]
+    sub.auth = keys['auth'][:100]
+    db.session.commit()
+    return jsonify({'ok': True})
+
+
+@app.route('/pool/<pool_id>/push/unsubscribe', methods=['POST'])
+def push_unsubscribe(pool_id):
+    me = current_participant(pool_id)
+    data = request.get_json(silent=True) or {}
+    if me and data.get('endpoint'):
+        PushSubscription.query.filter_by(participant_id=me.id, endpoint=data['endpoint']).delete()
+        db.session.commit()
+    return jsonify({'ok': True})
+
 
 @app.route('/manifest.webmanifest')
 def manifest():
