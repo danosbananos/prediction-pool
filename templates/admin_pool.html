@@ -22,6 +22,7 @@
             <span class="name">{{ p.display_name }}{% if pool.creator_participant_id == p.id %} <small class="muted">· creator</small>{% endif %}</span>
             <small class="muted">{{ p.predictions|length }} picks{% if wait %} · locked out for {{ wait }} min{% endif %}</small>
         </div>
+        <a class="btn btn-outline btn-sm" href="{{ url_for('admin_picks', pool_id=pool.id, participant_id=p.id) }}">Picks</a>
         {% if wait %}
         <form method="post" action="{{ url_for('admin_unlock', pool_id=pool.id, participant_id=p.id) }}">
             <button class="btn btn-outline btn-sm" type="submit">Unlock</button>

@@ -2999,6 +2999,47 @@ def admin_unlock(pool_id, participant_id):
     return redirect(url_for('admin_pool', pool_id=pool_id))
 
 
+@app.route('/admin/pools/<pool_id>/people/<int:participant_id>/picks', methods=['GET', 'POST'])
+@admin_required
+def admin_picks(pool_id, participant_id):
+    """See and change one player's picks, also after the pool is locked."""
+    pool = get_pool_or_404(pool_id)
+    person = next((p for p in pool.participants if p.id == participant_id), None)
+    if not person:
+        abort(404)
+    mine = {p.match_id: p for p in person.predictions}
+    if request.method == 'POST':
+        boost_id = request.form.get('boost', '')
+        for m in pool.matches:
+            pick = request.form.get(f'pick_{m.id}', '')
+            pred = mine.get(m.id)
+            if pick not in ('a', 'b'):
+                if pred:
+                    db.session.delete(pred)
+                continue
+            if not pred:
+                pred = Prediction(participant=person, match=m, pick=pick)
+                db.session.add(pred)
+            pred.pick = pick
+            method = request.form.get(f'method_{m.id}', '')
+            pred.pick_method = method if method in METHOD_LABELS else None
+            rnd = request.form.get(f'round_{m.id}', type=int)
+            pred.pick_round = rnd if (rnd and 1 <= rnd <= m.rounds and pred.pick_method == 'ko') else None
+            pred.boost = boost_id == str(m.id)
+        db.session.flush()
+        if person.submitted_at:
+            db.session.refresh(person)
+            person.submitted_sig = person.picks_sig()
+        db.session.commit()
+        _state_cache.pop(pool_id, None)
+        logger.warning('Admin %s changed the picks of %s in pool %s',
+                       current_admin().username, person.display_name, pool_id)
+        flash(f"Picks of {person.display_name} saved.", 'success')
+        return redirect(url_for('admin_picks', pool_id=pool_id, participant_id=participant_id))
+    return render_template('admin_picks.html', pool=pool, person=person, mine=mine,
+                           methods=METHOD_LABELS)
+
+
 @app.route('/admin/pools/<pool_id>/people/<int:participant_id>/delete', methods=['POST'])
 @admin_required
 def admin_delete_participant(pool_id, participant_id):
