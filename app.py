@@ -2,7 +2,10 @@ import os
 import re
 import io
 import csv
+import re
+import json
 import uuid
+import threading
 import secrets
 import logging
 from datetime import datetime, timedelta, timezone
@@ -17,6 +20,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from fighter_lookup import lookup_fighter, _has_abbreviated_first_name
 from odds_lookup import lookup_odds
 import glory_events
+import schedule_import
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +295,14 @@ class Match(db.Model):
     # Added after the pool was locked (e.g. a Grand Prix semi-final): picks for
     # this fight stay open until its walkout or result.
     late = db.Column(db.Boolean, default=False)
+
+    # Planned start (ISO, UTC), from an uploaded running order
+    starts_at = db.Column(db.String(40), nullable=True)
+
+    @property
+    def start_hhmm(self):
+        """Planned start in Amsterdam time, e.g. '20:15' ('' when unknown)."""
+        return schedule_import.utc_to_local_hhmm(self.starts_at)
 
     @property
     def picks_open(self):
@@ -937,7 +949,7 @@ def pool_state_version(pool):
     parts += [f'{p.id}:{p.submitted_sig or ""}' for p in sorted(pool.participants, key=lambda p: p.id)]
     for m in pool.matches:
         parts.append(f"{m.id}:{m.result or '-'}:{m.result_method or '-'}:{m.result_round or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
-                     f"{m.multiplier}:{m.participant_a}:{m.participant_b}:{len(m.predictions)}")
+                     f"{m.multiplier}:{m.participant_a}:{m.participant_b}:{len(m.predictions)}:{m.starts_at}")
     import hashlib
     return hashlib.sha1('|'.join(parts).encode('utf-8')).hexdigest()[:12]
 
@@ -3246,6 +3258,370 @@ def manifest():
 
 
 # ---------------------------------------------------------------------------
+# Admin — upload a running order (programme with handwritten start times)
+# ---------------------------------------------------------------------------
+
+ADMIN_SECTIONS.append(('admin_schedule', 'Running order'))
+
+
+class ScheduleUpload(db.Model):
+    """One uploaded running order and what was read from it."""
+    __tablename__ = 'schedule_upload'
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    pool_id = db.Column(db.String(12), nullable=False)          # pool the review compares against
+    glory_event_id = db.Column(db.Integer, nullable=True)       # changes go to every pool of this event
+    tz = db.Column(db.String(60), default=schedule_import.DEFAULT_TZ)
+    source = db.Column(db.String(10), default='photo')          # photo | text
+    status = db.Column(db.String(12), default='reading')        # reading | ready | failed | applied
+    error = db.Column(db.Text, nullable=True)
+    parsed = db.Column(db.Text, nullable=True)                  # JSON from schedule_import
+    raw_text = db.Column(db.Text, nullable=True)
+    summary = db.Column(db.Text, nullable=True)
+    applied_at = db.Column(db.DateTime, nullable=True)
+
+    @property
+    def programme(self):
+        try:
+            return json.loads(self.parsed) if self.parsed else None
+        except ValueError:
+            return None
+
+
+class ScheduleFile(db.Model):
+    __tablename__ = 'schedule_file'
+    id = db.Column(db.Integer, primary_key=True)
+    upload_id = db.Column(db.Integer, db.ForeignKey('schedule_upload.id'), nullable=False, index=True)
+    filename = db.Column(db.String(200))
+    media_type = db.Column(db.String(60), nullable=False)
+    data = db.Column(db.LargeBinary, nullable=False)
+
+
+def _schedule_targets():
+    """Pools that can take a programme: one entry per Glory event, plus pools without one."""
+    pools = Pool.query.filter(Pool.status != 'finished').order_by(Pool.created_at.desc()).all()
+    groups, seen = [], {}
+    for p in pools:
+        key = f'event:{p.glory_event_id}' if p.glory_event_id else f'pool:{p.id}'
+        if key in seen:
+            seen[key]['pools'].append(p)
+            continue
+        seen[key] = {'key': key, 'pools': [p], 'starts_at': p.event_starts_at}
+        groups.append(seen[key])
+    return groups
+
+
+def _pools_for(upload):
+    if upload.glory_event_id:
+        return Pool.query.filter(Pool.glory_event_id == upload.glory_event_id,
+                                 Pool.status != 'finished').all()
+    pool = db.session.get(Pool, upload.pool_id)
+    return [pool] if pool and pool.status != 'finished' else []
+
+
+def _read_upload_in_background(upload_id):
+    def work():
+        with app.app_context():
+            upload = db.session.get(ScheduleUpload, upload_id)
+            if not upload:
+                return
+            pool = db.session.get(Pool, upload.pool_id)
+            files = [{'media_type': f.media_type, 'data': f.data}
+                     for f in ScheduleFile.query.filter_by(upload_id=upload_id).order_by(ScheduleFile.id)]
+            known = [(m.participant_a, m.participant_b) for m in (pool.matches if pool else [])]
+            try:
+                programme = schedule_import.read_programme(files, known, pool.name if pool else '')
+                upload.parsed = json.dumps(programme)
+                upload.status = 'ready' if programme['fights'] else 'failed'
+                upload.error = None if programme['fights'] else 'No fights found on this programme.'
+            except RuntimeError as e:
+                upload.status, upload.error = 'failed', str(e)
+            except Exception:
+                logger.exception('Reading programme %s failed', upload_id)
+                upload.status, upload.error = 'failed', 'Something went wrong while reading. Try again.'
+            db.session.commit()
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _review_rows(upload, pool):
+    programme = upload.programme or {'fights': []}
+    matches = [{'id': m.id, 'a': m.participant_a, 'b': m.participant_b, 'starts_at': m.starts_at,
+                'has_result': bool(m.result), 'label': m.card_label,
+                'picks': len(m.predictions)} for m in pool.matches]
+    return schedule_import.plan_changes(programme, matches)
+
+
+@app.route('/admin/schedule', methods=['GET', 'POST'])
+@admin_required
+def admin_schedule():
+    targets = _schedule_targets()
+    if request.method == 'GET':
+        uploads = ScheduleUpload.query.order_by(ScheduleUpload.created_at.desc()).limit(10).all()
+        names = {p.id: p.name for t in targets for p in t['pools']}
+        return render_template('admin_schedule.html', targets=targets, uploads=uploads, pool_names=names,
+                               ai=schedule_import.ai_available(), tz=schedule_import.DEFAULT_TZ)
+
+    target = next((t for t in targets if t['key'] == request.form.get('target')), None)
+    if not target:
+        flash('Pick the event or pool first.', 'error')
+        return redirect(url_for('admin_schedule'))
+    ref = max(target['pools'], key=lambda p: len(p.matches))
+    upload = ScheduleUpload(pool_id=ref.id, glory_event_id=ref.glory_event_id,
+                            tz=(request.form.get('tz') or schedule_import.DEFAULT_TZ)[:60])
+
+    text = (request.form.get('text') or '').strip()
+    files = [f for f in request.files.getlist('files') if f and f.filename]
+    if text:
+        upload.source, upload.raw_text = 'text', text[:20000]
+        programme = schedule_import.parse_programme_text(text)
+        upload.parsed = json.dumps(programme)
+        upload.status = 'ready' if programme['fights'] else 'failed'
+        if not programme['fights']:
+            upload.error = 'No fights found. Write one fight per line: 19:30 Name vs Name'
+        db.session.add(upload)
+        db.session.commit()
+        return redirect(url_for('admin_schedule_review', upload_id=upload.id))
+
+    if not files:
+        flash('Add a photo or PDF of the programme, or type it.', 'error')
+        return redirect(url_for('admin_schedule'))
+    if not schedule_import.ai_available():
+        flash('Reading photos needs ANTHROPIC_API_KEY on the server. Type the programme for now.', 'error')
+        return redirect(url_for('admin_schedule'))
+    stored, total = [], 0
+    for f in files[:6]:
+        data = f.read()
+        mt = (f.mimetype or '').lower()
+        if mt == 'image/jpg':
+            mt = 'image/jpeg'
+        if mt not in schedule_import.MEDIA_TYPES:
+            flash(f'{f.filename}: use a photo (JPG, PNG, WebP) or a PDF.', 'error')
+            return redirect(url_for('admin_schedule'))
+        total += len(data)
+        stored.append(ScheduleFile(filename=f.filename[:200], media_type=mt, data=_shrink_photo(data, mt)))
+    if total > schedule_import.MAX_UPLOAD_BYTES:
+        flash('That is more than 20 MB. Send fewer or smaller files.', 'error')
+        return redirect(url_for('admin_schedule'))
+    db.session.add(upload)
+    db.session.flush()
+    for s in stored:
+        s.upload_id = upload.id
+        db.session.add(s)
+    db.session.commit()
+    _read_upload_in_background(upload.id)
+    return redirect(url_for('admin_schedule_review', upload_id=upload.id))
+
+
+def _shrink_photo(data, media_type):
+    """Phone photos are often 4-8 MB; Claude reads a 2000 px JPEG just as well."""
+    if not media_type.startswith('image/') or len(data) < 1_500_000:
+        return data
+    try:
+        from PIL import Image, ImageOps
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+        img.thumbnail((2000, 2000))
+        out = io.BytesIO()
+        img.convert('RGB').save(out, 'JPEG', quality=88)
+        return out.getvalue()
+    except Exception:
+        return data
+
+
+@app.route('/admin/schedule/<int:upload_id>')
+@admin_required
+def admin_schedule_review(upload_id):
+    upload = db.session.get(ScheduleUpload, upload_id) or abort(404)
+    pool = get_pool_or_404(upload.pool_id)
+    rows = _review_rows(upload, pool) if upload.status in ('ready', 'applied') else []
+    for r in rows:
+        r['old_time'] = schedule_import.utc_to_local_hhmm(r['match']['starts_at'], upload.tz) if r['match'] else ''
+    targets = _pools_for(upload)
+    files = db.session.query(ScheduleFile.id, ScheduleFile.filename, ScheduleFile.media_type) \
+        .filter_by(upload_id=upload.id).all()
+    stuck = upload.status == 'reading' and upload.created_at < datetime.utcnow() - timedelta(minutes=3)
+    return render_template('admin_schedule_review.html', upload=upload, pool=pool, rows=rows,
+                           targets=targets, files=files, stuck=stuck,
+                           programme=upload.programme or {})
+
+
+@app.route('/admin/schedule/<int:upload_id>/file/<int:file_id>')
+@admin_required
+def admin_schedule_file(upload_id, file_id):
+    f = db.session.get(ScheduleFile, file_id)
+    if not f or f.upload_id != upload_id:
+        abort(404)
+    return Response(f.data, mimetype=f.media_type, headers={'Cache-Control': 'private, max-age=3600'})
+
+
+@app.route('/admin/schedule/<int:upload_id>/retry', methods=['POST'])
+@admin_required
+def admin_schedule_retry(upload_id):
+    upload = db.session.get(ScheduleUpload, upload_id) or abort(404)
+    if upload.source == 'photo' and upload.status != 'applied':
+        upload.status, upload.error = 'reading', None
+        upload.created_at = datetime.utcnow()
+        db.session.commit()
+        _read_upload_in_background(upload.id)
+    return redirect(url_for('admin_schedule_review', upload_id=upload.id))
+
+
+def _find_fighter(name):
+    """Fighter in the local database with this name (loose match), or None."""
+    last = glory_events.norm(name).split()
+    if not last:
+        return None
+    candidates = Fighter.query.filter(Fighter.name.ilike(f'%{last[-1]}%')).limit(25).all()
+    exact = [f for f in candidates if glory_events.norm(f.name) == glory_events.norm(name)]
+    if exact:
+        return exact[0]
+    loose = [f for f in candidates if glory_events.same_fighter(f.name, name)]
+    return loose[0] if len(loose) == 1 else None
+
+
+def _set_corner(match, side, name):
+    """Put a (new) fighter in one corner and forget what belonged to the old one."""
+    for field in ('image', 'record', 'nationality', 'flag'):
+        setattr(match, f'fighter_{side}_{field}', None)
+    setattr(match, f'fighter_{side}_id', None)
+    setattr(match, f'participant_{side}', name)
+    fighter = _find_fighter(name)
+    if fighter:
+        populate_match_from_fighter(match, side, fighter)
+        setattr(match, f'fighter_{side}_id', fighter.id)
+
+
+def _reviewed_rows(form):
+    """The rows the admin ticked, with their (possibly corrected) names and times."""
+    rows = []
+    for i in range(int(form.get('row_count') or 0)):
+        if not form.get(f'use_{i}'):
+            continue
+        rows.append({
+            'kind': form.get(f'kind_{i}'),
+            'pos': int(form[f'pos_{i}']) if (form.get(f'pos_{i}') or '').isdigit() else None,
+            'old_a': form.get(f'old_a_{i}') or '', 'old_b': form.get(f'old_b_{i}') or '',
+            'a': ' '.join((form.get(f'a_{i}') or '').split())[:200],
+            'b': ' '.join((form.get(f'b_{i}') or '').split())[:200],
+            'time': schedule_import.normalise_time(form.get(f'time_{i}')),
+            'label': (form.get(f'label_{i}') or '').strip()[:120] or None,
+        })
+    return rows
+
+
+def _apply_to_pool(pool, rows, tz, reorder):
+    """Apply reviewed rows to one pool. Returns counts and the fights added while locked."""
+    counts = {'times': 0, 'changed': 0, 'added': 0, 'removed': 0, 'picks_dropped': 0}
+    start = _parse_utc(pool.event_starts_at)
+    timed = [r for r in rows if r['pos'] is not None]
+    timed.sort(key=lambda r: r['pos'])
+    utc = dict(zip((id(r) for r in timed), schedule_import.times_to_utc(
+        [r['time'] for r in timed], start, tz)))
+    placed, added_late = {}, []
+    for r in rows:
+        match = None
+        if r['kind'] in ('keep', 'swap', 'cancel', 'missing'):
+            match = schedule_import.find_match_for(r['old_a'], r['old_b'], pool.matches)
+            if not match:
+                continue
+        if r['kind'] in ('cancel', 'missing'):
+            if match.result:
+                continue
+            counts['picks_dropped'] += len(match.predictions)
+            pool.matches.remove(match)
+            db.session.delete(match)
+            counts['removed'] += 1
+            continue
+        if r['kind'] == 'add':
+            if not r['a'] or not r['b'] or schedule_import.find_match_for(r['a'], r['b'], pool.matches):
+                continue
+            label = r['label'] or ''
+            match = Match(pool_id=pool.id, participant_a=r['a'], participant_b=r['b'],
+                          multiplier=2 if re.search(r'title|final', label, re.I) else 1,
+                          order=len(pool.matches), card_label=r['label'], data_fetched=True,
+                          late=(pool.status == 'locked'))
+            _set_corner(match, 'a', r['a'])
+            _set_corner(match, 'b', r['b'])
+            pool.matches.append(match)
+            counts['added'] += 1
+            if match.late:
+                added_late.append(match)
+        elif not match.result:
+            # A corner with a new fighter: picks on the old one and the odds no longer hold
+            replaced = False
+            for old, new in ((r['old_a'], r['a']), (r['old_b'], r['b'])):
+                side = _side_of(match, old)
+                if not side or not new or glory_events.same_fighter(getattr(match, f'participant_{side}'), new):
+                    continue
+                for p in [p for p in match.predictions if p.pick == side]:
+                    match.predictions.remove(p)
+                    db.session.delete(p)
+                    counts['picks_dropped'] += 1
+                _set_corner(match, side, new)
+                replaced = True
+            if replaced:
+                match.odds_a = match.odds_b = None
+                match.odds_source = match.odds_fetched_at = None
+                match.glory_fight_id = None
+                counts['changed'] += 1
+        if r['label'] and not match.card_label:
+            match.card_label = r['label']
+        new_start = utc.get(id(r))
+        if new_start and new_start != match.starts_at:
+            match.starts_at = new_start
+            counts['times'] += 1
+        if r['pos'] is not None:
+            placed[match] = r['pos']
+    if reorder and placed:
+        rest = [m for m in pool.matches if m not in placed]
+        ordered = sorted(placed, key=lambda m: placed[m]) + sorted(rest, key=lambda m: m.order or 0)
+        for i, m in enumerate(ordered):
+            m.order = i
+        pool.matches.sort(key=lambda m: m.order)
+    return counts, added_late
+
+
+def _side_of(match, name):
+    if glory_events.same_fighter(match.participant_a, name):
+        return 'a'
+    if glory_events.same_fighter(match.participant_b, name):
+        return 'b'
+    return None
+
+
+@app.route('/admin/schedule/<int:upload_id>/apply', methods=['POST'])
+@admin_required
+def admin_schedule_apply(upload_id):
+    upload = db.session.get(ScheduleUpload, upload_id) or abort(404)
+    rows = _reviewed_rows(request.form)
+    if not rows:
+        flash('Nothing ticked, nothing changed.', 'error')
+        return redirect(url_for('admin_schedule_review', upload_id=upload.id))
+    tz = (request.form.get('tz') or upload.tz or schedule_import.DEFAULT_TZ)[:60]
+    reorder = bool(request.form.get('reorder'))
+    lines = []
+    for pool in _pools_for(upload):
+        get_pool_or_404(pool.id)  # loads fights and picks in one go
+        counts, added_late = _apply_to_pool(pool, rows, tz, reorder)
+        db.session.commit()
+        _state_cache.pop(pool.id, None)
+        bits = [f'{n} {label}' for n, label in (
+            (counts['times'], 'start times'), (counts['changed'], 'changed'),
+            (counts['added'], 'added'), (counts['removed'], 'removed'),
+            (counts['picks_dropped'], 'picks dropped')) if n]
+        lines.append(f"{pool.name}: {', '.join(bits) or 'no changes'}")
+        if added_late:
+            notify_pool(pool, f'{len(added_late)} new fight{"s" if len(added_late) != 1 else ""} to pick',
+                        'The card changed. Pick now, picks close at the walkout.')
+    upload.status = 'applied'
+    upload.tz = tz
+    upload.applied_at = datetime.utcnow()
+    upload.summary = '\n'.join(lines)
+    db.session.commit()
+    flash('Programme applied. ' + ' · '.join(lines), 'success')
+    return redirect(url_for('admin_schedule_review', upload_id=upload.id))
+
+
+# ---------------------------------------------------------------------------
 # Init DB
 # ---------------------------------------------------------------------------
 
@@ -3337,6 +3713,7 @@ with app.app_context():
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')
+    _ensure_column('match', 'starts_at', 'VARCHAR(40)')
     _ensure_column('participant', 'failed_pins', 'INTEGER DEFAULT 0')
     _ensure_column('participant', 'locked_until', 'TIMESTAMP')
 

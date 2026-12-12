@@ -1,0 +1,61 @@
+{% extends "admin_base.html" %}
+
+{% block title %}Upload a running order{% endblock %}
+{% block admin_sub %}Upload the programme with start times. You check every change before it goes live.{% endblock %}
+
+{% block admin_content %}
+<form method="post" enctype="multipart/form-data" class="card sch-card" style="margin-top: 1.5rem;">
+    <label for="sch-target">Event</label>
+    {% if targets %}
+    <select name="target" id="sch-target" class="sch-select" required>
+        {% for t in targets %}
+        {% set p = t.pools[0] %}
+        <option value="{{ t.key }}">{{ p.name }}{% if t.pools|length > 1 %} (+{{ t.pools|length - 1 }} more pool{{ '' if t.pools|length == 2 else 's' }}){% endif %}{% if t.starts_at %} · {{ t.starts_at[:10] }}{% endif %}</option>
+        {% endfor %}
+    </select>
+    <p class="sch-hint">Changes go to every pool of that Glory event.</p>
+    {% else %}
+    <p class="sch-hint">There are no open pools yet. Create a pool for the event first.</p>
+    {% endif %}
+
+    <label for="sch-files">Photo or PDF of the programme</label>
+    <input type="file" name="files" id="sch-files" accept="image/*,application/pdf" multiple {% if not ai %}disabled{% endif %}>
+    <p class="sch-hint">{% if ai %}A phone photo is fine, also with handwritten times and crossed-out names. Several pages at once is OK.{% else %}Reading photos is not switched on yet (ANTHROPIC_API_KEY is missing on the server). Type the programme below.{% endif %}</p>
+
+    <details class="sch-more"{% if not ai %} open{% endif %}>
+        <summary>Or type it</summary>
+        <textarea name="text" rows="8" class="sch-text" placeholder="19:00 Name vs Name&#10;19:20 Name vs Name (title)&#10;19:40 Name vs Name cancelled"></textarea>
+        <p class="sch-hint">One fight per line, first fight of the night first. Add "cancelled" for a fight that is off.</p>
+    </details>
+
+    <label for="sch-tz">Times on the programme are in</label>
+    <select name="tz" id="sch-tz" class="sch-select">
+        {% for z in ['Europe/Amsterdam', 'Europe/London', 'Europe/Lisbon', 'Europe/Istanbul', 'Asia/Dubai', 'Asia/Tokyo', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'UTC'] %}
+        <option value="{{ z }}" {% if z == tz %}selected{% endif %}>{{ z.replace('_', ' ') }}</option>
+        {% endfor %}
+    </select>
+
+    <button type="submit" class="btn btn-primary btn-full mt-2" {% if not targets %}disabled{% endif %}>Read programme</button>
+</form>
+
+{% if uploads %}
+<div class="card">
+    <div class="section-title" style="margin-top: 0;">Earlier uploads</div>
+    {% for u in uploads %}
+    <a class="recent-pool-item" href="{{ url_for('admin_schedule_review', upload_id=u.id) }}">
+        <span class="recent-pool-name">{{ pool_names.get(u.pool_id, 'Pool') }} · {{ u.created_at.strftime('%d %b %H:%M') }} UTC</span>
+        <span class="status-badge status-{{ 'finished' if u.status == 'applied' else 'open' }}">{{ u.status|capitalize }}</span>
+    </a>
+    {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .sch-select, .sch-text { width: 100%; background: var(--bg-surface); color: var(--text); border: 1px solid #2A2A33; border-radius: 8px; padding: 0.7rem; font: inherit; }
+    .sch-text { font-family: ui-monospace, monospace; font-size: 0.9rem; }
+    .sch-hint { font-size: 0.82rem; color: var(--text-muted); margin: 0.35rem 0 1rem; }
+    .sch-more summary { cursor: pointer; color: var(--gold); margin: 0.25rem 0 0.75rem; }
+</style>
+{% endblock %}
