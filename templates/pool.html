@@ -204,7 +204,16 @@
 {% if not (live and next_match) %}<div class="section-title">Fight card</div>{% endif %}
 {{ howto }}
 
-<div class="fight-list{% if live %} live{% endif %}">
+{% if live %}
+{% set to_pick = pool.matches|selectattr('picks_open')|rejectattr('id', 'in', my_preds.keys()|list)|list if me else [] %}
+<div class="fight-filter" id="fight-filter" role="group" aria-label="Show fights">
+    <button type="button" data-f="all" aria-pressed="true">All</button>
+    <button type="button" data-f="now" aria-pressed="false">Now &amp; next</button>
+    {% if results_done %}<button type="button" data-f="done" aria-pressed="false">Done · {{ results_done }}</button>{% endif %}
+    {% if to_pick %}<button type="button" data-f="pick" class="pick-filter" aria-pressed="false">To pick · {{ to_pick|length }}</button>{% endif %}
+</div>
+{% endif %}
+<div class="fight-list{% if live %} live{% endif %}" id="fight-list" data-f="all">
 {% if live and next_match %}<div class="section-title list-head list-head-now">Now</div>{% endif %}
 {% if live and results_done %}<div class="section-title list-head list-head-done">Done</div>{% endif %}
 {% if live and (pool.matches|length - results_done - (1 if next_match else 0)) > 0 %}<div class="section-title list-head list-head-later">Still to come</div>{% endif %}
@@ -213,7 +222,7 @@
 {% set interactive = me and match.picks_open %}
 {% set late_open = pool.status == 'locked' and match.picks_open %}
 {% set is_next = pool.status == 'locked' and next_match and next_match.id == match.id %}
-<article class="fight{% if pool.status == 'open' %} compact{% endif %}{% if live and not is_next %} slim{% endif %}{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
+<article class="fight{% if live and interactive and not my_pred %} to-pick{% endif %}{% if pool.status == 'open' %} compact{% endif %}{% if live and not is_next %} slim{% endif %}{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
          id="fight-{{ match.id }}" data-match="{{ match.id }}" data-result="{{ match.result or '' }}" data-revealed="{{ '1' if match.picks_visible else '0' }}"
          data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}" data-result-text="{{ match.result_text }}"
          data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
@@ -1015,6 +1024,25 @@ function renderSubmit() {
     else if (ever) btn.textContent = 'Save changes';
     else btn.textContent = 'Save my picks · ' + picked + '/' + total;
 }
+(function() {
+    var bar = document.getElementById('fight-filter'), list = document.getElementById('fight-list');
+    if (!bar || !list) return;
+    var key = 'pp-filter-' + POOL_ID;
+    function set(f, save) {
+        if (!bar.querySelector('[data-f="' + f + '"]')) f = 'all';
+        list.dataset.f = f;
+        bar.querySelectorAll('button').forEach(function(b) { b.setAttribute('aria-pressed', b.dataset.f === f ? 'true' : 'false'); });
+        if (save) { try { sessionStorage.setItem(key, f); } catch (e) {} }
+    }
+    bar.addEventListener('click', function(e) {
+        var b = e.target.closest('button[data-f]'); if (!b) return;
+        set(b.dataset.f, true);
+        var top = bar.getBoundingClientRect().top + window.scrollY - 70;
+        if (window.scrollY > top) window.scrollTo({ top: top, behavior: 'smooth' });
+    });
+    var saved = null; try { saved = sessionStorage.getItem(key); } catch (e) {}
+    set(saved || 'all', false);
+})();
 function markChanged() {
     var row = document.getElementById('submit-row');
     if (row && row.dataset.saved === 'true') { row.dataset.saved = 'false'; }
