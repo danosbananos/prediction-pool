@@ -1716,6 +1716,28 @@
         .pool-info-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin-top: 0.8rem; }
         .pool-info-foot form { margin: 0; }
         @media (prefers-reduced-motion: reduce) { .how-btn::after, input.switch, input.switch::after { transition: none; } }
+        /* ---- Loading feedback + unfinished picks ---- */
+        #nav-progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 9999; pointer-events: none; opacity: 0; transition: opacity 0.2s; overflow: hidden; background: rgba(245, 197, 66, 0.18); }
+        #nav-progress.on { opacity: 1; }
+        #nav-progress::after { content: ''; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; background: linear-gradient(90deg, transparent, var(--gold), transparent); }
+        #nav-progress.on::after { animation: navslide 1s linear infinite; }
+        @keyframes navslide { to { left: 100%; } }
+        .is-busy { position: relative; pointer-events: none; opacity: 0.75; }
+        .is-busy::after { content: ''; display: inline-block; width: 0.85em; height: 0.85em; margin-left: 0.5em; vertical-align: -0.1em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: busyspin 0.7s linear infinite; }
+        @keyframes busyspin { to { transform: rotate(360deg); } }
+        body.is-leaving .container { opacity: 0.6; transition: opacity 0.25s 0.15s; }
+        .save-state { margin-left: auto; font-family: var(--font-condensed); font-weight: 700; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+        .save-state.ok { color: var(--lime); }
+        .save-state.bad { color: #FF7C88; }
+        .mycard-line .save-state + .mycard-boost { margin-left: 0; }
+        .calls-open { display: block; width: 100%; text-align: left; min-height: 36px; padding: 0.3rem 0.6rem; border-radius: 8px; cursor: pointer; background: rgba(245, 197, 66, 0.1); border: 1px dashed var(--gold); color: var(--gold); font: inherit; font-size: 0.82rem; font-weight: 600; }
+        .calls-open[hidden] { display: none; }
+        .fight.compact .potential { white-space: nowrap; flex: none; }
+        .fight.compact .how-btn { min-width: 0; }
+        .how-btn .how-label { overflow: hidden; text-overflow: ellipsis; }
+        .how-btn.todo { border: 1px dashed var(--gold); color: var(--gold); background: rgba(245, 197, 66, 0.08); }
+        .how-btn.todo::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); flex: none; }
+        @media (prefers-reduced-motion: reduce) { #nav-progress.on::after, .is-busy::after { animation-duration: 2.5s; } body.is-leaving .container { transition: none; } }
         .late-note { color: var(--text-muted); font-size: 0.8rem; flex: 1; }
         .suggestion { display: flex; align-items: center; gap: 0.7rem; padding: 0.65rem 0.8rem; border-top: 1px solid var(--border); background: rgba(198, 255, 61, 0.07); }
         .suggestion[hidden] { display: none; }
@@ -2002,6 +2024,37 @@
     }
     </script>
 
+    <div id="nav-progress" aria-hidden="true"></div>
+    <script>
+    // Every tap that loads a page shows it at once: a bar on top and a spinner on the button.
+    (function() {
+        var bar = document.getElementById('nav-progress');
+        function leaving(btn) {
+            bar.classList.add('on'); document.body.classList.add('is-leaving');
+            if (btn) setTimeout(function() { btn.classList.add('is-busy'); btn.setAttribute('aria-busy', 'true'); }, 0);
+        }
+        function arrived() {
+            bar.classList.remove('on'); document.body.classList.remove('is-leaving');
+            document.querySelectorAll('.is-busy').forEach(function(b) { b.classList.remove('is-busy'); b.removeAttribute('aria-busy'); });
+        }
+        document.addEventListener('submit', function(e) {
+            if (e.defaultPrevented) return;
+            var form = e.target;
+            if (form.dataset.sending) { e.preventDefault(); return; }   // no double sends while we wait
+            form.dataset.sending = '1';
+            leaving(e.submitter || form.querySelector('button[type=submit], button:not([type])'));
+        });
+        document.addEventListener('click', function(e) {
+            var a = e.target.closest && e.target.closest('a[href]');
+            if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank' || a.hasAttribute('download')) return;
+            var href = a.getAttribute('href');
+            if (!href || href.charAt(0) === '#' || a.origin !== location.origin) return;
+            if (a.pathname === location.pathname && a.search === location.search) return;   // same page, only the #part changes
+            leaving(null);
+        });
+        window.addEventListener('pageshow', function() { arrived(); document.querySelectorAll('form[data-sending]').forEach(function(f) { delete f.dataset.sending; }); });
+    })();
+    </script>
     {% block scripts %}{% endblock %}
 </body>
 </html>
