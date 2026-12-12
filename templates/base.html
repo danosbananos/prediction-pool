@@ -1692,8 +1692,16 @@
         .fight-list.live { display: flex; flex-direction: column; }
         .fight-list.live .list-head-now { order: -40; color: var(--lime); }
         .fight-list.live .fight.is-next { order: -30; }
-        .fight-list.live .list-head-done { order: -20; }
-        .fight-list.live .fight.has-result { order: -19; }
+        .fight-list.live .list-head-done { order: 10; }
+        .fight-list.live .fight.has-result { order: 11; }
+        .fight-filter { display: flex; gap: 0.4rem; overflow-x: auto; margin: 0 0 0.8rem; padding-bottom: 2px; position: sticky; top: 0; z-index: 5; background: var(--bg-deep); padding-top: 0.4rem; }
+        .fight-filter button { flex: none; min-height: 38px; padding: 0 0.85rem; border-radius: 999px; border: 1px solid var(--border-light); background: var(--bg-card); color: var(--text-muted); font-family: var(--font-condensed); font-weight: 700; font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
+        .fight-filter button[aria-pressed="true"] { background: var(--text); color: var(--bg-deep); border-color: var(--text); }
+        .fight-filter .pick-filter { border-color: var(--lime); color: var(--lime); }
+        .fight-filter .pick-filter[aria-pressed="true"] { background: var(--lime); color: #07070A; }
+        .fight-list[data-f="now"] .fight.has-result, .fight-list[data-f="now"] .list-head-done { display: none; }
+        .fight-list[data-f="done"] .fight:not(.has-result), .fight-list[data-f="done"] .list-head-now, .fight-list[data-f="done"] .list-head-later { display: none; }
+        .fight-list[data-f="pick"] .fight:not(.to-pick), .fight-list[data-f="pick"] .list-head { display: none; }
         .fight-list.live .list-head-later { order: -10; }
         .fight.slim { margin-bottom: 0.6rem; }
         .fight.slim .fight-top { min-height: 28px; padding: 0.35rem 0.8rem 0.3rem; }

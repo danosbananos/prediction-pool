@@ -307,9 +307,11 @@ class Match(db.Model):
 
     @property
     def picks_open(self):
+        if self.result or self.revealed:
+            return False   # never change a pick once the fight walked out, also when the pool is reopened
         if self.pool.status == 'open':
             return True
-        return bool(self.pool.status == 'locked' and self.late and not self.revealed and not self.result)
+        return bool(self.pool.status == 'locked' and self.late)
 
     @property
     def result_text(self):
