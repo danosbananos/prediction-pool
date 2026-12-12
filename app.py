@@ -916,6 +916,21 @@ def pool_manager_name(pool):
     return "the pool's creator"
 
 
+def _lock_text(p, me):
+    """'Lock ×2: Hamicha +6.6' for the standings, once that fight walked out (always for yourself)."""
+    pred = next((x for x in p.predictions if x.boost), None)
+    if not pred or not pred.match:
+        return ''
+    m = pred.match
+    if not (m.picks_visible or (me and me.id == p.id)):
+        return ''
+    name = (m.participant_a if pred.pick == 'a' else m.participant_b).split(' ')[-1]
+    text = f'Lock ×{BOOST_FACTOR}: {name}'
+    if m.result:
+        text += f' +{pred.points():.1f}' if pred.points() > 0 else ' (lost)'
+    return text
+
+
 def bookies_score(pool):
     """Score of 'The Bookies': a ghost player who always picks the favourite to win by decision."""
     return round(sum(m.potential_score(m.favourite) + (METHOD_BONUS if m.result_method == 'dec' else 0)
@@ -1189,6 +1204,7 @@ def build_standings(pool, me=None):
             'color': colors[p.id], 'score': p.score(), 'is_me': bool(me and me.id == p.id),
             'is_bookies': False, 'picked': n_picked, 'done': total > 0 and n_picked >= total,
             'saved': p.card_saved, 'ever_saved': bool(p.submitted_at),
+            'lock': _lock_text(p, me),
         })
     if has_bookies and participants:
         rows.append({

@@ -168,7 +168,8 @@
         <span class="standing-name">
             {{ row.name }}{% if row.is_me %} <span class="you">you</span>{% endif %}
             {% if row.is_bookies %}<small>always picks the favourite by decision</small>
-            {% elif pool.status == 'open' %}<small>{% if row.saved %}picks saved{% elif row.ever_saved %}changing picks{% else %}{{ row.picked }} of {{ pool.matches|length }} picked{% endif %}</small>{% endif %}
+            {% elif pool.status == 'open' %}<small>{% if row.saved %}picks saved{% elif row.ever_saved %}changing picks{% else %}{{ row.picked }} of {{ pool.matches|length }} picked{% endif %}</small>
+            {% elif row.lock %}<small class="standing-lock"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg> {{ row.lock }}</small>{% endif %}
         </span>
         {% if pool.status == 'open' %}
             {% if row.saved and not row.is_bookies %}<span class="done-check" aria-label="Picks saved"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>{% endif %}
@@ -288,7 +289,7 @@
                     <span class="avatar avatar-sm" style="background: {{ colors.get(pred.participant_id, '#555') }}">{{ pred.participant.display_name[:1]|upper }}</span>
                     <span class="pick-chip-name">{{ pred.participant.display_name }}</span>
                     {% if pred.method_text %}<span class="pick-chip-method">{{ pred.method_text }}</span>{% endif %}
-                    {% if pred.boost %}<svg class="pick-chip-bolt" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Boosted"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>{% endif %}
+                    {% if pred.boost %}<span class="pick-chip-lock" aria-label="Lock of the Night"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>×{{ boost_factor }}</span>{% endif %}
                     {% if match.result == side %}<span class="pick-chip-pts">+{{ '%.1f'|format(pred.points()) }}</span>{% endif %}
                 </span>
                 {% endfor %}
