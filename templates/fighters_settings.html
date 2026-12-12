@@ -1,15 +1,16 @@
 {% extends "base.html" %}
 
 {% block title %}Settings — Prediction Pool{% endblock %}
-{% block header %}Settings{% endblock %}
-{% block subheader %}Global configuration{% endblock %}
+{% block header %}Admin{% endblock %}
+{% block subheader %}Fighter database{% endblock %}
 
 {% block user_bar %}
 <a href="{{ url_for('home') }}" class="settings-gear" title="Home">&#8592;</a>
 {% endblock %}
 
 {% block content %}
-<div class="card" style="margin-top: 1.5rem;">
+{% include "admin_nav.html" %}
+<div class="card" style="margin-top: 0.75rem;">
     <div class="section-title" style="margin-top: 0;">Fighter Database</div>
     {% if fighter_count > 0 %}
     <p style="margin-bottom: 0.5rem;">

@@ -57,6 +57,9 @@ if database_url.startswith('postgresql'):
 # Keep people signed in on their phone for a year (cookie survives browser restarts)
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=365)
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+# On Railway the site is always https: never send the sign-in cookie over plain http.
+ON_RAILWAY = any(k.startswith('RAILWAY_') for k in os.environ)
+app.config['SESSION_COOKIE_SECURE'] = ON_RAILWAY
 
 db = SQLAlchemy(app, session_options={'expire_on_commit': False})
 
@@ -107,6 +110,46 @@ def _og_image():
 @app.before_request
 def _make_session_permanent():
     session.permanent = True
+
+
+# ---- Data protection basics: same-site posts only, no indexing, safe headers ----
+
+@app.before_request
+def _same_origin_posts():
+    """A form or fetch that changes something must come from our own pages."""
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return None
+    origin = request.headers.get('Origin', '')
+    if not origin or origin == 'null':
+        return None
+    from urllib.parse import urlsplit
+    ours = {request.host, request.headers.get('X-Forwarded-Host', '')}
+    if urlsplit(origin).netloc not in ours:
+        logger.warning('Blocked cross-site %s %s from %s', request.method, request.path, origin)
+        abort(403)
+    return None
+
+
+PRIVATE_PREFIXES = ('/pool/', '/admin', '/settings')
+
+
+@app.after_request
+def _safe_headers(resp):
+    resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    resp.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+    # A pool's link is its key: never pass it on to other sites.
+    resp.headers.setdefault('Referrer-Policy', 'same-origin')
+    if request.path.startswith(PRIVATE_PREFIXES):
+        resp.headers.setdefault('X-Robots-Tag', 'noindex, nofollow')
+    if ON_RAILWAY:
+        resp.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
+    return resp
+
+
+@app.route('/robots.txt')
+def robots_txt():
+    return Response('User-agent: *\nDisallow: /pool/\nDisallow: /admin\nDisallow: /settings\n',
+                    mimetype='text/plain')
 
 
 @app.template_filter('country_flag')
@@ -280,6 +323,8 @@ class Participant(db.Model):
     display_name = db.Column(db.String(100), nullable=False)
     pin_hash = db.Column(db.String(256), nullable=False)
     joined_at = db.Column(db.DateTime, default=datetime.utcnow)
+    failed_pins = db.Column(db.Integer, default=0)       # wrong PINs in a row
+    locked_until = db.Column(db.DateTime, nullable=True)  # no sign-in before this time (UTC)
     predictions = db.relationship('Prediction', backref='participant', cascade='all, delete-orphan')
     push_subscriptions = db.relationship('PushSubscription', cascade='all, delete-orphan')
 
@@ -366,6 +411,22 @@ class Fighter(db.Model):
     retired          = db.Column(db.Boolean, default=False)
     ranking          = db.Column(db.String(50))
     last_synced      = db.Column(db.DateTime)
+
+
+class AdminUser(db.Model):
+    """Someone who signs in to /admin with a user name and password.
+
+    `role` decides what they may do; today there is one role, 'admin'.
+    """
+    __tablename__ = 'admin_user'
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(60), unique=True, nullable=False)
+    password_hash = db.Column(db.String(256), nullable=False)
+    role = db.Column(db.String(20), nullable=False, default='admin')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    last_login_at = db.Column(db.DateTime, nullable=True)
+    failed_pins = db.Column(db.Integer, default=0)
+    locked_until = db.Column(db.DateTime, nullable=True)
 
 
 class AppSetting(db.Model):
@@ -671,6 +732,88 @@ def current_participant(pool_id):
     return None
 
 
+# ---- Wrong PIN / password guard: 5 tries, then a pause that doubles (5 min up to 1 hour) ----
+MAX_TRIES = 5
+
+
+def locked_minutes(who):
+    """Minutes this participant or admin still has to wait, 0 if they may try."""
+    until = who.locked_until
+    if until and until > datetime.utcnow():
+        return max(1, int((until - datetime.utcnow()).total_seconds() + 59) // 60)
+    return 0
+
+
+def note_wrong_try(who):
+    who.failed_pins = (who.failed_pins or 0) + 1
+    if who.failed_pins >= MAX_TRIES:
+        pause = min(5 * 2 ** (who.failed_pins - MAX_TRIES), 60)
+        who.locked_until = datetime.utcnow() + timedelta(minutes=pause)
+    db.session.commit()
+
+
+def note_good_try(who):
+    if who.failed_pins or who.locked_until:
+        who.failed_pins = 0
+        who.locked_until = None
+        db.session.commit()
+
+
+# ---- Admin sign-in. Other code only needs: @admin_required, current_admin(), is_admin() ----
+ADMIN_SESSION_DAYS = 30
+# Menu of the admin area: (endpoint, label). Append an entry to add a section.
+ADMIN_SECTIONS = [
+    ('admin_home', 'Pools'),
+    ('global_settings', 'Fighters'),
+    ('admin_users', 'Admins'),
+]
+
+
+def _admin_key(user):
+    """Changes when the password changes, so old sign-ins stop working."""
+    return user.password_hash[-16:]
+
+
+def current_admin():
+    """The signed-in AdminUser, or None. Costs one query, and only for admins."""
+    if 'admin' in g:
+        return g.admin
+    g.admin = None
+    aid = session.get('admin_id')
+    if aid:
+        user = db.session.get(AdminUser, aid)
+        fresh = session.get('admin_at', 0) > _time.time() - ADMIN_SESSION_DAYS * 86400
+        if user and fresh and session.get('admin_key') == _admin_key(user):
+            g.admin = user
+        else:
+            for k in ('admin_id', 'admin_at', 'admin_key'):
+                session.pop(k, None)
+    return g.admin
+
+
+def is_admin(role='admin'):
+    user = current_admin()
+    return bool(user and user.role == role)
+
+
+def admin_required(view):
+    """Route decorator: only for signed-in admins."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if is_admin():
+            return view(*args, **kwargs)
+        if request.is_json or request.path.endswith('.json'):
+            return jsonify({'ok': False, 'error': 'Admin sign-in needed.'}), 403
+        nxt = request.full_path.rstrip('?') if request.method == 'GET' else url_for('admin_home')
+        return redirect(url_for('admin_login', next=nxt))
+    return wrapped
+
+
+def _signed_in_somewhere():
+    """Has this browser joined or created any pool? (Enough to add a fighter to the database.)"""
+    return any(k.startswith(('participant_', 'creator_')) for k in session)
+
+
 AVATAR_COLORS = ['#E3263A', '#2B6BFF', '#8A4FFF', '#E8862B', '#1FA67A', '#B8336A',
                  '#0FA3B1', '#C2A21F', '#6D5DFC', '#D9534F']
 BOOKIES_COLOR = '#3A3A44'
@@ -687,6 +830,8 @@ def is_pool_manager(pool, me):
     if cpid is None:
         return True
     if session.get(f'creator_{pool.id}'):
+        return True
+    if is_admin():
         return True
     if me is None:
         return False
@@ -1305,11 +1450,17 @@ def signin(pool_id):
         pin = request.form.get('pin', '').strip()
 
         participant = Participant.query.filter_by(pool_id=pool_id, display_name=name).first()
-        if participant and participant.check_pin(pin):
+        wait = locked_minutes(participant) if participant else 0
+        if wait:
+            flash(f'Too many wrong PINs. Try again in {wait} minute{"s" if wait != 1 else ""}.', 'error')
+        elif participant and participant.check_pin(pin):
+            note_good_try(participant)
             session[f'participant_{pool_id}'] = participant.id
             flash(f'Welcome back, {name}!', 'success')
             return redirect(url_for('pool_view', pool_id=pool_id))
         else:
+            if participant:
+                note_wrong_try(participant)
             flash('Name or PIN incorrect.', 'error')
 
     return render_template('signin.html', pool=pool)
@@ -2380,6 +2531,7 @@ def set_auto_lock(pool_id):
 # ---------------------------------------------------------------------------
 
 @app.route('/settings')
+@admin_required
 def global_settings():
     fighter_count = Fighter.query.count()
     search_query = request.args.get('q', '').strip()
@@ -2410,8 +2562,18 @@ def global_settings():
                            search_query=search_query)
 
 
+def _fighter_editor_required():
+    """Adding or editing a fighter: admins, or anyone who is in a pool on this device."""
+    if is_admin() or _signed_in_somewhere():
+        return None
+    return redirect(url_for('admin_login', next=url_for('global_settings')))
+
+
 @app.route('/settings/fighter/new')
 def fighter_new():
+    denied = _fighter_editor_required()
+    if denied:
+        return denied
     return render_template('fighter_edit.html', fighter=None,
                            return_pool=request.args.get('return_pool', ''),
                            return_field=request.args.get('return_field', ''),
@@ -2420,6 +2582,9 @@ def fighter_new():
 
 @app.route('/settings/fighter/<int:fighter_id>')
 def fighter_edit(fighter_id):
+    denied = _fighter_editor_required()
+    if denied:
+        return denied
     fighter = db.session.get(Fighter, fighter_id)
     if not fighter:
         abort(404)
@@ -2429,6 +2594,9 @@ def fighter_edit(fighter_id):
 
 @app.route('/settings/fighter/save', methods=['POST'])
 def fighter_save():
+    denied = _fighter_editor_required()
+    if denied:
+        return denied
     fighter_id = request.form.get('fighter_id', '').strip()
 
     if fighter_id:
@@ -2489,7 +2657,7 @@ def fighter_save():
         return redirect(url_for('pool_view', pool_id=return_pool, **{param: fighter.id}) + '#tab-pool')
 
     flash(f'Fighter "{fighter.name}" saved.', 'success')
-    return redirect(url_for('global_settings'))
+    return redirect(url_for('global_settings') if is_admin() else url_for('home'))
 
 
 @app.route('/api/fighters/search')
@@ -2529,6 +2697,7 @@ def api_fighter_get(fighter_id):
 
 
 @app.route('/settings/fighter/<int:fighter_id>/delete', methods=['POST'])
+@admin_required
 def fighter_delete(fighter_id):
     fighter = db.session.get(Fighter, fighter_id)
     if not fighter:
@@ -2538,6 +2707,256 @@ def fighter_delete(fighter_id):
     db.session.commit()
     flash(f'Fighter "{name}" deleted.', 'success')
     return redirect(url_for('global_settings'))
+
+
+# ---------------------------------------------------------------------------
+# Routes — Admin area (/admin): sign-in, pools, people, admins
+# ---------------------------------------------------------------------------
+# New admin pages: decorate the route with @admin_required, extend
+# templates/admin_base.html and append (endpoint, label) to ADMIN_SECTIONS.
+
+# One-time setup code (only its SHA-256 is stored here). It lets the owner create the
+# first admin at /admin/setup and stops working as soon as an admin exists.
+ADMIN_SETUP_HASH = '7cce46932ff210f62a968d6fbb696bdd46665c488b171cdd4ab3fb6c9e1e9f5c'
+MIN_PASSWORD = 10
+
+
+@app.context_processor
+def _admin_context():
+    return {'is_admin': is_admin, 'current_admin': current_admin, 'admin_sections': ADMIN_SECTIONS}
+
+
+def _setup_code_ok(code):
+    import hashlib
+    import hmac
+    code = (code or '').strip()
+    if not code:
+        return False
+    env_code = os.environ.get('ADMIN_SETUP_CODE', '')
+    if env_code and hmac.compare_digest(code, env_code):
+        return True
+    return hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), ADMIN_SETUP_HASH)
+
+
+def _sign_in_admin(user):
+    session['admin_id'] = user.id
+    session['admin_at'] = int(_time.time())
+    session['admin_key'] = _admin_key(user)
+    g.admin = user
+
+
+def _password_problem(username, password, again):
+    if not username or len(username) > 60:
+        return 'Choose a user name.'
+    if len(password) < MIN_PASSWORD:
+        return f'Use a password of at least {MIN_PASSWORD} characters.'
+    if password != again:
+        return 'The two passwords are not the same.'
+    return None
+
+
+def _safe_next(target):
+    """Only follow a 'next' link that stays on this site."""
+    if target and target.startswith('/') and not target.startswith('//') and '\\' not in target:
+        return target
+    return url_for('admin_home')
+
+
+@app.route('/admin/setup', methods=['GET', 'POST'])
+def admin_setup():
+    """Create the first admin. Needs the setup code and only works while there is no admin."""
+    code = request.values.get('code', '')
+    if AdminUser.query.count() or not _setup_code_ok(code):
+        abort(404)
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip().lower()
+        password = request.form.get('password', '')
+        problem = _password_problem(username, password, request.form.get('password2', ''))
+        if problem:
+            flash(problem, 'error')
+        else:
+            user = AdminUser(username=username, password_hash=generate_password_hash(password),
+                             role='admin', last_login_at=datetime.utcnow())
+            db.session.add(user)
+            db.session.commit()
+            _sign_in_admin(user)
+            flash('Admin account created. You are signed in.', 'success')
+            return redirect(url_for('admin_home'))
+    return render_template('admin_login.html', setup=True, code=code)
+
+
+@app.route('/admin/login', methods=['GET', 'POST'])
+def admin_login():
+    nxt = _safe_next(request.values.get('next', ''))
+    if is_admin():
+        return redirect(nxt)
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip().lower()
+        password = request.form.get('password', '')
+        user = AdminUser.query.filter_by(username=username).first()
+        wait = locked_minutes(user) if user else 0
+        if wait:
+            flash(f'Too many wrong passwords. Try again in {wait} minute{"s" if wait != 1 else ""}.', 'error')
+        elif user and check_password_hash(user.password_hash, password):
+            user.failed_pins = 0
+            user.locked_until = None
+            user.last_login_at = datetime.utcnow()
+            db.session.commit()
+            _sign_in_admin(user)
+            return redirect(nxt)
+        else:
+            if user:
+                note_wrong_try(user)
+            else:
+                # Spend the same time as a real check, so user names cannot be guessed by timing.
+                check_password_hash(_DUMMY_HASH, password)
+            flash('User name or password incorrect.', 'error')
+    return render_template('admin_login.html', setup=False, next=nxt)
+
+
+_DUMMY_HASH = generate_password_hash('not a real password')
+
+
+@app.route('/admin/logout', methods=['POST'])
+def admin_logout():
+    for k in ('admin_id', 'admin_at', 'admin_key'):
+        session.pop(k, None)
+    flash('Signed out of admin.', 'success')
+    return redirect(url_for('home'))
+
+
+@app.route('/admin')
+@admin_required
+def admin_home():
+    from sqlalchemy import func
+    pools = Pool.query.order_by(Pool.created_at.desc()).all()
+    people = dict(db.session.query(Participant.pool_id, func.count(Participant.id))
+                  .group_by(Participant.pool_id).all())
+    fights = dict(db.session.query(Match.pool_id, func.count(Match.id))
+                  .group_by(Match.pool_id).all())
+    return render_template('admin_home.html', pools=pools, people=people, fights=fights,
+                           fighter_count=Fighter.query.count())
+
+
+@app.route('/admin/pools/<pool_id>')
+@admin_required
+def admin_pool(pool_id):
+    pool = get_pool_or_404(pool_id)
+    return render_template('admin_pool.html', pool=pool, locked_minutes=locked_minutes)
+
+
+def _admin_participant(pool_id, participant_id):
+    person = db.session.get(Participant, participant_id)
+    if not person or person.pool_id != pool_id:
+        abort(404)
+    return person
+
+
+@app.route('/admin/pools/<pool_id>/people/<int:participant_id>/pin', methods=['POST'])
+@admin_required
+def admin_reset_pin(pool_id, participant_id):
+    person = _admin_participant(pool_id, participant_id)
+    pin = request.form.get('pin', '').strip()
+    if len(pin) != 4 or not pin.isdigit():
+        flash('PIN must be exactly 4 digits.', 'error')
+    else:
+        person.pin_hash = generate_password_hash(pin)
+        person.failed_pins = 0
+        person.locked_until = None
+        db.session.commit()
+        flash(f'New PIN set for {person.display_name}.', 'success')
+    return redirect(url_for('admin_pool', pool_id=pool_id))
+
+
+@app.route('/admin/pools/<pool_id>/people/<int:participant_id>/unlock', methods=['POST'])
+@admin_required
+def admin_unlock(pool_id, participant_id):
+    person = _admin_participant(pool_id, participant_id)
+    note_good_try(person)
+    flash(f'{person.display_name} can sign in again.', 'success')
+    return redirect(url_for('admin_pool', pool_id=pool_id))
+
+
+@app.route('/admin/pools/<pool_id>/people/<int:participant_id>/delete', methods=['POST'])
+@admin_required
+def admin_delete_participant(pool_id, participant_id):
+    person = _admin_participant(pool_id, participant_id)
+    pool = db.session.get(Pool, pool_id)
+    name = person.display_name
+    if pool and pool.creator_participant_id == person.id:
+        pool.creator_participant_id = 0
+    db.session.delete(person)
+    db.session.commit()
+    flash(f'{name} and their picks are removed.', 'success')
+    return redirect(url_for('admin_pool', pool_id=pool_id))
+
+
+@app.route('/admin/pools/<pool_id>/delete', methods=['POST'])
+@admin_required
+def admin_delete_pool(pool_id):
+    pool = get_pool_or_404(pool_id)
+    name = pool.name
+    db.session.delete(pool)
+    db.session.commit()
+    flash(f'Pool "{name}" deleted.', 'success')
+    return redirect(url_for('admin_home'))
+
+
+@app.route('/admin/users')
+@admin_required
+def admin_users():
+    return render_template('admin_users.html', users=AdminUser.query.order_by(AdminUser.id).all())
+
+
+@app.route('/admin/users/add', methods=['POST'])
+@admin_required
+def admin_user_add():
+    username = request.form.get('username', '').strip().lower()
+    password = request.form.get('password', '')
+    problem = _password_problem(username, password, request.form.get('password2', ''))
+    if not problem and AdminUser.query.filter_by(username=username).first():
+        problem = 'That user name is taken.'
+    if problem:
+        flash(problem, 'error')
+    else:
+        db.session.add(AdminUser(username=username, password_hash=generate_password_hash(password), role='admin'))
+        db.session.commit()
+        flash(f'Admin "{username}" added.', 'success')
+    return redirect(url_for('admin_users'))
+
+
+@app.route('/admin/users/password', methods=['POST'])
+@admin_required
+def admin_change_password():
+    me = current_admin()
+    password = request.form.get('password', '')
+    if not check_password_hash(me.password_hash, request.form.get('current', '')):
+        flash('Your current password is not right.', 'error')
+    else:
+        problem = _password_problem(me.username, password, request.form.get('password2', ''))
+        if problem:
+            flash(problem, 'error')
+        else:
+            me.password_hash = generate_password_hash(password)
+            db.session.commit()
+            _sign_in_admin(me)  # other devices are signed out, this one stays in
+            flash('Password changed. Other devices are signed out.', 'success')
+    return redirect(url_for('admin_users'))
+
+
+@app.route('/admin/users/<int:user_id>/delete', methods=['POST'])
+@admin_required
+def admin_user_delete(user_id):
+    user = db.session.get(AdminUser, user_id)
+    if not user:
+        abort(404)
+    if user.id == current_admin().id:
+        flash('You cannot remove yourself.', 'error')
+    else:
+        db.session.delete(user)
+        db.session.commit()
+        flash(f'Admin "{user.username}" removed.', 'success')
+    return redirect(url_for('admin_users'))
 
 
 # ---------------------------------------------------------------------------
@@ -2836,6 +3255,8 @@ with app.app_context():
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')
+    _ensure_column('participant', 'failed_pins', 'INTEGER DEFAULT 0')
+    _ensure_column('participant', 'locked_until', 'TIMESTAMP')
 
     # The server imports this module once and then forks workers (gunicorn --preload):
     # let every worker open its own database connections.
