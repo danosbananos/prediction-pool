@@ -62,6 +62,16 @@
     </button>
 </div>
 
+{% if is_manager and pool.status != 'finished' %}
+{% if no_odds_count %}
+<div class="alerts-bar odds-warn" id="odds-warn">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5M12 18h.01"/></svg>
+    <span>{% if no_odds_count == 1 %}1 fight has{% else %}{{ no_odds_count }} fights have{% endif %} no odds yet, so a right pick only scores 1.0.</span>
+    <button type="button" class="btn-walkout" onclick="switchTab('tab-pool'); var c = document.querySelector('.quick-row input:placeholder-shown'); if (c) { c.scrollIntoView({block: 'center'}); c.focus(); }">Add odds</button>
+</div>
+{% endif %}
+{% endif %}
+
 {% if me and pool.status != 'finished' %}
 <div class="alerts-bar" id="alerts-bar" hidden>
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
