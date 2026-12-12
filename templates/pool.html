@@ -198,7 +198,7 @@
          data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}" data-result-text="{{ match.result_text }}"
          data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
     <header class="fight-top">
-        <span class="kicker muted">{% if match.card_label %}{{ loop.index }} · {{ match.card_label|replace('Grand Prix', 'GP') }}{% else %}Fight {{ loop.index }}{% endif %}</span>
+        <span class="kicker muted">{% if match.card_label %}{{ loop.index }} · {{ match.card_label|replace('Grand Prix', 'GP') }}{% else %}Fight {{ loop.index }}{% endif %}{% if match.start_hhmm and not match.result %} · <span class="fight-time">{{ match.start_hhmm }}</span>{% endif %}</span>
         {% if late_open %}<span class="chip chip-boost chip-xs">Picks open</span>{% endif %}
         {% if is_next %}<span class="chip chip-live chip-xs"><span class="live-dot"></span>Up next</span>{% endif %}
         {% if match.result %}<span class="chip chip-final chip-xs">Final</span>{% endif %}

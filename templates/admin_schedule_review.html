@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block title %}Check the running order{% endblock %}
+{% block header %}Check the changes{% endblock %}
+{% block subheader %}{{ pool.name }}{% if targets|length > 1 %} and {{ targets|length - 1 }} more pool{{ '' if targets|length == 2 else 's' }}{% endif %}{% endblock %}
+
+{% block content %}
+<a href="{{ url_for('admin_schedule') }}" class="imp-back">&larr; Running order</a>
+
+{% if files %}
+<details class="card sch-files">
+    <summary>Uploaded programme ({{ files|length }} file{{ '' if files|length == 1 else 's' }})</summary>
+    {% for f in files %}
+        {% if f.media_type.startswith('image/') %}
+        <img src="{{ url_for('admin_schedule_file', upload_id=upload.id, file_id=f.id) }}" alt="{{ f.filename }}" class="sch-img" loading="lazy">
+        {% else %}
+        <a href="{{ url_for('admin_schedule_file', upload_id=upload.id, file_id=f.id) }}" target="_blank" rel="noopener">{{ f.filename }}</a>
+        {% endif %}
+    {% endfor %}
+</details>
+{% endif %}
+
+{% if upload.status == 'reading' %}
+<div class="card sch-wait" id="sch-wait">
+    <div class="spinner" aria-hidden="true"></div>
+    <p>Claude is reading the programme. This takes about half a minute.</p>
+    {% if stuck %}
+    <form method="post" action="{{ url_for('admin_schedule_retry', upload_id=upload.id) }}">
+        <button class="btn btn-outline btn-sm" type="submit">Taking too long? Read again</button>
+    </form>
+    {% endif %}
+</div>
+{% elif upload.status == 'failed' %}
+<div class="card">
+    <p class="sch-error">{{ upload.error or 'This programme could not be read.' }}</p>
+    {% if upload.source == 'photo' %}
+    <form method="post" action="{{ url_for('admin_schedule_retry', upload_id=upload.id) }}">
+        <button class="btn btn-outline btn-sm" type="submit">Read again</button>
+    </form>
+    {% endif %}
+</div>
+{% else %}
+
+{% if upload.status == 'applied' %}
+<div class="card sch-done">
+    <div class="kicker gold">Applied {{ upload.applied_at.strftime('%d %b %H:%M') }} UTC</div>
+    {% for line in (upload.summary or '').split('\n') %}<p>{{ line }}</p>{% endfor %}
+    <p class="sch-hint">You can apply again after a correction: fights that already match are left alone.</p>
+</div>
+{% endif %}
+
+{% if programme.notes %}<p class="sch-hint">Claude: {{ programme.notes }}</p>{% endif %}
+
+<form method="post" action="{{ url_for('admin_schedule_apply', upload_id=upload.id) }}" id="sch-form">
+    <input type="hidden" name="row_count" value="{{ rows|length }}">
+    {% for r in rows %}
+    {% set i = loop.index0 %}
+    {% set m = r.match %}
+    {% set p = r.prog %}
+    {% if r.kind == 'swap' %}
+        {% set a = r.replace_name if r.replace_side == 'a' else m.a %}
+        {% set b = r.replace_name if r.replace_side == 'b' else m.b %}
+    {% elif m %}
+        {% set a = m.a %}{% set b = m.b %}
+    {% else %}
+        {% set a = p.fighter_a %}{% set b = p.fighter_b %}
+    {% endif %}
+    {% set new_time = p.start_time if p else None %}
+    {% set locked_result = m and m.has_result %}
+    {% set default_on = r.kind in ('swap', 'add', 'cancel') or (r.kind == 'keep' and (new_time and new_time != r.old_time)) or r.kind == 'keep' %}
+    <div class="sch-row sch-{{ r.kind }}{% if r.kind == 'skip' or locked_result and r.kind in ('cancel', 'missing', 'swap') %} sch-off{% endif %}">
+        <input type="hidden" name="kind_{{ i }}" value="{{ r.kind }}">
+        <input type="hidden" name="pos_{{ i }}" value="{{ r.pos if r.pos is not none else '' }}">
+        <input type="hidden" name="old_a_{{ i }}" value="{{ m.a if m else '' }}">
+        <input type="hidden" name="old_b_{{ i }}" value="{{ m.b if m else '' }}">
+        <label class="sch-head">
+            <input type="checkbox" name="use_{{ i }}" value="1"
+                   {% if r.kind == 'skip' or (locked_result and r.kind in ('cancel', 'missing', 'swap')) %}disabled
+                   {% elif r.kind != 'missing' and default_on %}checked{% endif %}>
+            <span class="sch-kind">
+                {% if r.kind == 'keep' %}{% if new_time and new_time != r.old_time %}Start time{% else %}No change{% endif %}
+                {% elif r.kind == 'swap' %}New opponent
+                {% elif r.kind == 'add' %}New fight
+                {% elif r.kind == 'cancel' %}Cancelled: remove
+                {% elif r.kind == 'missing' %}Not on the programme: remove?
+                {% else %}Cancelled, not in the pool{% endif %}
+            </span>
+            {% if locked_result %}<span class="chip chip-xs chip-final">Has result, left alone</span>{% endif %}
+            {% if m and m.picks and r.kind in ('cancel', 'missing') %}<span class="chip chip-xs chip-open">{{ m.picks }} pick{{ '' if m.picks == 1 else 's' }} will go</span>{% endif %}
+        </label>
+
+        {% if r.kind in ('keep', 'swap', 'add') %}
+        <div class="sch-fields">
+            <input type="text" name="a_{{ i }}" value="{{ a }}" aria-label="Fighter 1" autocomplete="off">
+            <span class="sch-vs">vs</span>
+            <input type="text" name="b_{{ i }}" value="{{ b }}" aria-label="Fighter 2" autocomplete="off">
+            <input type="text" name="time_{{ i }}" value="{{ new_time or r.old_time or '' }}" class="sch-time" inputmode="numeric" placeholder="20:15" aria-label="Start time" autocomplete="off">
+        </div>
+        {% if r.kind == 'swap' %}<p class="sch-note">Was {{ r.replace_old }}. Picks on {{ r.replace_old }} and the odds are cleared.</p>{% endif %}
+        {% if r.kind == 'keep' and r.old_time and new_time and new_time != r.old_time %}<p class="sch-note">Was {{ r.old_time }}.</p>{% endif %}
+        {% if r.kind == 'add' %}<input type="text" name="label_{{ i }}" value="{{ p.label or '' }}" class="sch-label" placeholder="Label, e.g. Heavyweight title" autocomplete="off">{% endif %}
+        {% else %}
+        <div class="sch-names">{{ a }} <span class="sch-vs">vs</span> {{ b }}{% if r.old_time %} · {{ r.old_time }}{% endif %}</div>
+        {% endif %}
+        {% if p and p.note %}<p class="sch-note sch-claude">Note: {{ p.note }}</p>{% endif %}
+    </div>
+    {% endfor %}
+
+    <div class="card sch-apply">
+        <label class="sch-check"><input type="checkbox" name="reorder" value="1" checked> Put the fights in the order of the programme</label>
+        <label for="sch-tz">Times are in</label>
+        <input type="text" name="tz" id="sch-tz" value="{{ upload.tz }}" autocomplete="off">
+        <button type="submit" class="btn btn-primary btn-full mt-2">Apply to {{ targets|length }} pool{{ '' if targets|length == 1 else 's' }}</button>
+        <p class="sch-hint">Removed fights lose their picks. Fights with a result are never changed.</p>
+    </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .imp-back { font-size: 0.85rem; display: inline-block; margin-bottom: 0.8rem; }
+    .spinner { width: 28px; height: 28px; border: 3px solid #2A2A33; border-top-color: var(--gold); border-radius: 50%; animation: sch-spin 0.9s linear infinite; }
+    @keyframes sch-spin { to { transform: rotate(360deg); } }
+    .sch-files summary { cursor: pointer; color: var(--gold); }
+    .sch-img { width: 100%; border-radius: 8px; margin-top: 0.75rem; }
+    .sch-wait { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; text-align: center; margin-top: 1rem; }
+    .sch-error { color: var(--crimson, #E0303F); margin-bottom: 0.75rem; }
+    .sch-hint { font-size: 0.82rem; color: var(--text-muted); margin: 0.5rem 0; }
+    .sch-row { background: var(--bg-card); border: 1px solid #23232B; border-left: 3px solid #34343F; border-radius: 10px; padding: 0.75rem; margin: 0.6rem 0; }
+    .sch-row.sch-swap, .sch-row.sch-add { border-left-color: var(--gold); }
+    .sch-row.sch-cancel, .sch-row.sch-missing { border-left-color: var(--crimson, #E0303F); }
+    .sch-row.sch-off { opacity: 0.55; }
+    .sch-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin: 0; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .sch-head input { width: 20px; height: 20px; }
+    .sch-kind { font-weight: 600; }
+    .sch-fields { display: grid; grid-template-columns: 1fr auto 1fr 4.6rem; gap: 0.4rem; align-items: center; margin-top: 0.6rem; }
+    .sch-fields input[type="text"], .sch-label, #sch-tz { padding: 0.5rem; font-size: 0.92rem; margin: 0; }
+    .sch-label { width: 100%; margin-top: 0.4rem !important; }
+    .sch-vs { color: var(--text-muted); font-size: 0.8rem; }
+    .sch-names { margin-top: 0.5rem; }
+    .sch-note { font-size: 0.8rem; color: var(--text-muted); margin: 0.4rem 0 0; }
+    .sch-claude { color: var(--gold); }
+    .sch-check { display: flex; gap: 0.5rem; align-items: center; text-transform: none; }
+    .sch-apply { position: sticky; bottom: 0.5rem; margin-top: 1rem; }
+    @media (max-width: 420px) { .sch-fields { grid-template-columns: 1fr 4.6rem; } .sch-fields .sch-vs { display: none; } }
+</style>
+{% if upload.status == 'reading' %}
+<script>setTimeout(function () { location.reload(); }, 3000);</script>
+{% endif %}
+{% endblock %}
