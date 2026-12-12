@@ -167,7 +167,7 @@
         <span class="avatar-ring">{{ avatar(row) }}</span>
         <span class="standing-name">
             {{ row.name }}{% if row.is_me %} <span class="you">you</span>{% endif %}
-            {% if row.is_bookies %}<small>always picks the favourite</small>
+            {% if row.is_bookies %}<small>always picks the favourite by decision</small>
             {% elif pool.status == 'open' %}<small>{% if row.saved %}picks saved{% elif row.ever_saved %}changing picks{% else %}{{ row.picked }} of {{ pool.matches|length }} picked{% endif %}</small>{% endif %}
         </span>
         {% if pool.status == 'open' %}
@@ -296,6 +296,7 @@
                 <span class="pick-chip bookies{% if match.result == side %} right{% elif match.result %} wrong{% endif %}">
                     <span class="avatar avatar-sm avatar-bookies" style="background: #3A3A44">%</span>
                     <span class="pick-chip-name">Bookies</span>
+                    <span class="pick-chip-method">Decision</span>
                 </span>
                 {% endif %}
             </div>

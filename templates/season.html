@@ -17,7 +17,7 @@
         <span class="avatar-ring"><span class="avatar{% if t.is_bookies %} avatar-bookies{% endif %}" style="background: {{ t.color }}">{{ t.initial }}</span></span>
         <span class="standing-name">
             {{ t.name }}{% if t.key == my_key %} <span class="you">you</span>{% endif %}
-            <small>{% if t.is_bookies %}always picks the favourite{% else %}{{ t.wins }} win{{ '' if t.wins == 1 else 's' }} · {{ t.events }} night{{ '' if t.events == 1 else 's' }} · best {{ '%.1f'|format(t.best) }}{% endif %}</small>
+            <small>{% if t.is_bookies %}always picks the favourite by decision{% else %}{{ t.wins }} win{{ '' if t.wins == 1 else 's' }} · {{ t.events }} night{{ '' if t.events == 1 else 's' }} · best {{ '%.1f'|format(t.best) }}{% endif %}</small>
         </span>
         <span class="standing-score">{{ '%.1f'|format(t.points) }}</span>
     </div>

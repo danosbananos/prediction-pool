@@ -917,13 +917,13 @@ def pool_manager_name(pool):
 
 
 def bookies_score(pool):
-    """Score of 'The Bookies': a ghost player who always picks the favourite."""
-    return round(sum(m.potential_score(m.favourite) for m in pool.matches
-                     if m.favourite and m.result == m.favourite), 1)
+    """Score of 'The Bookies': a ghost player who always picks the favourite to win by decision."""
+    return round(sum(m.potential_score(m.favourite) + (METHOD_BONUS if m.result_method == 'dec' else 0)
+                     for m in pool.matches if m.favourite and m.result == m.favourite), 1)
 
 
 def bookies_max(pool):
-    return round(sum(m.potential_score(m.favourite) for m in pool.matches if m.favourite), 1)
+    return round(sum(m.potential_score(m.favourite) + METHOD_BONUS for m in pool.matches if m.favourite), 1)
 
 
 def card_stats(pool, participant):
