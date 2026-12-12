@@ -1153,6 +1153,8 @@ def pool_view(pool_id):
                            is_manager=is_pool_manager(pool, me),
                            manager_name=pool_manager_name(pool),
                            can_result=can_enter_results(pool, me),
+                           no_odds_count=sum(1 for m in pool.matches if not m.result and not (m.odds_a and m.odds_b)
+                                             and not re.search(r'\bwinner\b|\btbd\b', f'{m.participant_a} {m.participant_b}', re.I)),
                            state_version=pool_state_version(pool),
                            odds_api=bool(os.environ.get('ODDS_API_KEY')),
                            has_season=bool(pool.status != 'open' and season_pool_ids(pool)),
