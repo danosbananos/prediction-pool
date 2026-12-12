@@ -106,7 +106,7 @@ def _timing_end(resp):
 @app.context_processor
 def _og_image():
     """Absolute URL of the link-preview image (WhatsApp and friends need https and a full URL)."""
-    url = url_for('static', filename='og.jpg', _external=True)
+    url = url_for('static', filename='og.jpg', v=2, _external=True)
     if not request.host.startswith(('localhost', '127.0.0.1')):
         url = url.replace('http://', 'https://', 1)
     return {'og_image_url': url}
@@ -3169,7 +3169,7 @@ self.addEventListener('push', function(e) {
     var d = {};
     try { d = e.data.json(); } catch (err) { d = { title: 'Prediction Pool', body: e.data ? e.data.text() : '' }; }
     e.waitUntil(self.registration.showNotification(d.title || 'Prediction Pool', {
-        body: d.body || '', icon: '/static/icon-192.png', badge: '/static/icon-192.png',
+        body: d.body || '', icon: '/static/icon-192.png?v=2', badge: '/static/icon-192.png?v=2',
         tag: d.tag, renotify: true, data: { url: d.url || '/' }
     }));
 });
@@ -3230,6 +3230,11 @@ def push_unsubscribe(pool_id):
     return jsonify({'ok': True})
 
 
+@app.route('/favicon.ico')
+def favicon():
+    return app.send_static_file('favicon.ico')
+
+
 @app.route('/manifest.webmanifest')
 def manifest():
     resp = jsonify({
@@ -3242,9 +3247,9 @@ def manifest():
         'background_color': '#07070A',
         'theme_color': '#07070A',
         'icons': [
-            {'src': url_for('static', filename='icon-192.png'), 'sizes': '192x192', 'type': 'image/png'},
-            {'src': url_for('static', filename='icon-512.png'), 'sizes': '512x512', 'type': 'image/png'},
-            {'src': url_for('static', filename='icon-512.png'), 'sizes': '512x512', 'type': 'image/png',
+            {'src': url_for('static', filename='icon-192.png', v=2), 'sizes': '192x192', 'type': 'image/png'},
+            {'src': url_for('static', filename='icon-512.png', v=2), 'sizes': '512x512', 'type': 'image/png'},
+            {'src': url_for('static', filename='icon-512.png', v=2), 'sizes': '512x512', 'type': 'image/png',
              'purpose': 'maskable'},
         ],
     })
