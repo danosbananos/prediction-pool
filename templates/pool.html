@@ -258,6 +258,12 @@
         <div class="faceoff">
             {% for side in ['a', 'b'] %}
             <div class="faceoff-side faceoff-{{ side }}">
+                {% set side_name = match.participant_a if side == 'a' else match.participant_b %}
+                {% set side_odds = match.odds_a if side == 'a' else match.odds_b %}
+                <span class="faceoff-head{% if match.result == side %} right{% endif %}">
+                    <span class="faceoff-head-name">{{ side_name.split(' ')[-1] }}</span>
+                    {% if side_odds %}<span class="faceoff-head-odds">{{ '%.2f'|format(side_odds) }}{% if match.multiplier and match.multiplier > 1 %} <small>×{{ match.multiplier }}</small>{% endif %}</span>{% endif %}
+                </span>
                 {% for pred in picks[match.id][side] %}
                 <span class="pick-chip{% if match.result == side %} right{% elif match.result %} wrong{% endif %}" style="--i: {{ loop.index0 }}">
                     <span class="avatar avatar-sm" style="background: {{ colors.get(pred.participant_id, '#555') }}">{{ pred.participant.display_name[:1]|upper }}</span>
