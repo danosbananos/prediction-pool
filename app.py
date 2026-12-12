@@ -1,4 +1,5 @@
 import os
+import re
 import io
 import csv
 import re
@@ -135,6 +136,22 @@ def _same_origin_posts():
 
 
 PRIVATE_PREFIXES = ('/pool/', '/admin', '/settings')
+# Pool pages anyone with the link may open: the join and sign-in forms (and signing out).
+POOL_OPEN_ENDPOINTS = {'join_pool', 'signin', 'logout'}
+
+
+@app.before_request
+def _members_only():
+    """A pool is for its players: with only the link you get the join page, not the names and picks."""
+    pool_id = (request.view_args or {}).get('pool_id')
+    if not pool_id or request.endpoint in POOL_OPEN_ENDPOINTS or request.endpoint.startswith('admin_'):
+        return None
+    if session.get(f'creator_{pool_id}') or current_participant(pool_id) or is_admin():
+        return None
+    session.pop(f'participant_{pool_id}', None)  # a player who was removed
+    if request.method != 'GET' or request.is_json or request.path.endswith('.json'):
+        return jsonify({'ok': False, 'error': 'Join the pool first.'}), 403
+    return redirect(url_for('join_pool', pool_id=pool_id))
 
 
 @app.after_request
@@ -267,6 +284,14 @@ class Match(db.Model):
     glory_fight_id = db.Column(db.Integer, nullable=True)
     card_label = db.Column(db.String(120), nullable=True)
 
+    @property
+    def rounds(self):
+        """Glory fights go 3 rounds; title fights and tournament finals go 5."""
+        label = (self.card_label or '').lower()
+        if 'title' in label or re.search(r'(?<![-\w])final\b', label):
+            return 5
+        return 3
+
     # Added after the pool was locked (e.g. a Grand Prix semi-final): picks for
     # this fight stay open until its walkout or result.
     late = db.Column(db.Boolean, default=False)
@@ -339,6 +364,19 @@ class Participant(db.Model):
     locked_until = db.Column(db.DateTime, nullable=True)  # no sign-in before this time (UTC)
     predictions = db.relationship('Prediction', backref='participant', cascade='all, delete-orphan')
     push_subscriptions = db.relationship('PushSubscription', cascade='all, delete-orphan')
+    submitted_at = db.Column(db.DateTime, nullable=True)     # first time they tapped 'Save my picks'
+    submitted_sig = db.Column(db.String(16), nullable=True)  # fingerprint of the picks they last saved
+
+    def picks_sig(self):
+        import hashlib
+        parts = sorted(f'{p.match_id}:{p.pick}:{p.pick_method or ""}:{p.pick_round or ""}:{1 if p.boost else 0}'
+                       for p in self.predictions)
+        return hashlib.sha1('|'.join(parts).encode()).hexdigest()[:16] if parts else ''
+
+    @property
+    def card_saved(self):
+        """Saved, and nothing changed since."""
+        return bool(self.submitted_sig) and self.submitted_sig == self.picks_sig()
 
     def check_pin(self, pin):
         return check_password_hash(self.pin_hash, pin)
@@ -898,12 +936,17 @@ def card_stats(pool, participant):
         'underdogs': underdogs,
         'boost_match_id': boost_match_id,
         'bookies_max': bookies_max(pool),
+        'saved': bool(participant and participant.card_saved),
+        'ever_saved': bool(participant and participant.submitted_at),
+        'open_calls': sum(1 for m in pool.matches if preds.get(m.id) and (
+            not preds[m.id].pick_method or (preds[m.id].pick_method == 'ko' and not preds[m.id].pick_round))),
     }
 
 
 def pool_state_version(pool):
     """Cheap fingerprint of everything that should make open pages refresh."""
     parts = [pool.status, pool.name, str(len(pool.participants)), pool.lock_time_iso]
+    parts += [f'{p.id}:{p.submitted_sig or ""}' for p in sorted(pool.participants, key=lambda p: p.id)]
     for m in pool.matches:
         parts.append(f"{m.id}:{m.result or '-'}:{m.result_method or '-'}:{m.result_round or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
                      f"{m.multiplier}:{m.participant_a}:{m.participant_b}:{len(m.predictions)}:{m.starts_at}")
@@ -1129,6 +1172,7 @@ def build_standings(pool, me=None):
             'key': f'p{p.id}', 'name': p.display_name, 'initial': (p.display_name[:1] or '?').upper(),
             'color': colors[p.id], 'score': p.score(), 'is_me': bool(me and me.id == p.id),
             'is_bookies': False, 'picked': n_picked, 'done': total > 0 and n_picked >= total,
+            'saved': p.card_saved, 'ever_saved': bool(p.submitted_at),
         })
     if has_bookies and participants:
         rows.append({
@@ -1383,7 +1427,7 @@ def save_pick(pool_id):
             rnd = int(data.get('round'))
         except (TypeError, ValueError):
             rnd = None
-        pred.pick_round = rnd if (rnd and 1 <= rnd <= MAX_ROUNDS and pred.pick_method == 'ko') else None
+        pred.pick_round = rnd if (rnd and 1 <= rnd <= match.rounds and pred.pick_method == 'ko') else None
 
     if 'boost' in data and pool.status == 'open':
         want = data.get('boost') in (True, 'true', '1', 1, 'on')
@@ -1401,6 +1445,37 @@ def save_pick(pool_id):
     stats['ok'] = True
     stats['potential'] = {str(p.match_id): p.max_points() for p in me.predictions}
     stats['mine'] = {'method': pred.pick_method, 'round': pred.pick_round} if pred else None
+    return jsonify(stats)
+
+
+@app.route('/pool/<pool_id>/submit', methods=['POST'])
+def submit_card(pool_id):
+    """'Save my picks': picks already autosave, this is the moment you say you are done
+    (the others see it and get an alert)."""
+    pool = get_pool_or_404(pool_id)
+    me = current_participant(pool_id)
+    if not me:
+        return jsonify({'ok': False, 'error': 'Please join the pool first.'}), 403
+    if pool.status != 'open':
+        return jsonify({'ok': False, 'error': 'Picks are locked.'}), 409
+    sig = me.picks_sig()
+    if not sig:
+        return jsonify({'ok': False, 'error': 'Pick at least one fighter first.'}), 400
+    first = me.submitted_at is None
+    changed = sig != me.submitted_sig
+    if first:
+        me.submitted_at = datetime.utcnow()
+    me.submitted_sig = sig
+    db.session.commit()
+    if changed:
+        total = len(pool.matches)
+        n = len(me.predictions)
+        verb = 'saved' if first else 'updated'
+        notify_pool(pool, f'{me.display_name} {verb} their picks',
+                    f'{n} of {total} fights picked. ' + ('Have you saved yours?' if first else 'Picks stay hidden until each walkout.'),
+                    skip_participant_id=me.id)
+    stats = card_stats(pool, me)
+    stats['ok'] = True
     return jsonify(stats)
 
 
@@ -2422,7 +2497,7 @@ def enter_result(pool_id, match_id):
             rnd = int(request.form.get('round') or 0)
         except ValueError:
             rnd = 0
-        match.result_round = rnd if (match.result_method == 'ko' and 1 <= rnd <= MAX_ROUNDS) else None
+        match.result_round = rnd if (match.result_method == 'ko' and 1 <= rnd <= match.rounds) else None
         db.session.commit()
         if before != (match.result, match.result_method, match.result_round):
             _notify_result(pool, match)
@@ -3627,6 +3702,8 @@ with app.app_context():
     _ensure_column('pool', 'glory_event_id', 'INTEGER')
     _ensure_column('pool', 'event_starts_at', 'VARCHAR(40)')
     _ensure_column('pool', 'auto_lock', 'INTEGER')
+    _ensure_column('participant', 'submitted_at', 'TIMESTAMP')
+    _ensure_column('participant', 'submitted_sig', 'VARCHAR(16)')
     _ensure_column('pool', 'lock_at', 'VARCHAR(40)')
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')

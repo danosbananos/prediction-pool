@@ -1739,6 +1739,18 @@
         .how-btn.todo { border: 1px dashed var(--gold); color: var(--gold); background: rgba(245, 197, 66, 0.08); }
         .how-btn.todo::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); flex: none; }
         @media (prefers-reduced-motion: reduce) { #nav-progress.on::after, .is-busy::after { animation-duration: 2.5s; } body.is-leaving .container { transition: none; } }
+        /* ---- Save my picks ---- */
+        .submit-row { display: flex; flex-direction: column; gap: 0.45rem; }
+        .submit-btn { width: 100%; min-height: 44px; border-radius: 10px; cursor: pointer; border: 1px solid var(--gold); background: var(--gold); color: #07070A;
+            font-family: var(--font-condensed); font-weight: 700; font-size: 0.92rem; letter-spacing: 0.08em; text-transform: uppercase; }
+        .submit-btn:disabled { cursor: default; background: transparent; color: var(--text-muted); border-color: var(--border-light); }
+        .submit-row.is-saved .submit-btn:disabled { color: var(--lime); border-color: rgba(198, 255, 61, 0.45); }
+        .submit-warn { font-size: 0.85rem; color: var(--text); background: rgba(245, 197, 66, 0.08); border: 1px dashed var(--gold); border-radius: 10px; padding: 0.6rem 0.7rem; display: flex; flex-direction: column; gap: 0.5rem; }
+        .submit-warn[hidden] { display: none; }
+        .submit-warn-btns { display: flex; gap: 0.5rem; }
+        .submit-warn-btns > * { flex: 1; }
+        .btn-ghost { min-height: 44px; border-radius: 10px; cursor: pointer; background: transparent; border: 1px solid var(--border-light); color: var(--text);
+            font-family: var(--font-condensed); font-weight: 700; font-size: 0.85rem; letter-spacing: 0.08em; text-transform: uppercase; }
         .late-note { color: var(--text-muted); font-size: 0.8rem; flex: 1; }
         .suggestion { display: flex; align-items: center; gap: 0.7rem; padding: 0.65rem 0.8rem; border-top: 1px solid var(--border); background: rgba(198, 255, 61, 0.07); }
         .suggestion[hidden] { display: none; }

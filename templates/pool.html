@@ -131,6 +131,16 @@
         </span>
     </div>
     <button type="button" class="calls-open" id="calls-open" hidden></button>
+    <div class="submit-row" id="submit-row" data-saved="{{ 'true' if stats.saved else 'false' }}" data-ever="{{ 'true' if stats.ever_saved else 'false' }}">
+        <button type="button" class="submit-btn" id="submit-btn"></button>
+        <div class="submit-warn" id="submit-warn" hidden>
+            <span id="submit-warn-text"></span>
+            <div class="submit-warn-btns">
+                <button type="button" class="btn-ghost" id="submit-finish">Finish first</button>
+                <button type="button" class="submit-btn" id="submit-anyway">Save anyway</button>
+            </div>
+        </div>
+    </div>
     <div class="progress"><div class="progress-fill" id="stat-progress" style="width: {{ (100 * stats.picked / stats.total)|round|int if stats.total else 0 }}%"></div></div>
     <span hidden><span id="stat-underdogs">{{ stats.underdogs }}</span><span id="stat-underdogs-s"></span></span>
 </div>
@@ -141,17 +151,17 @@
 <div class="section-title">{% if pool.status == 'open' %}In the pool{% elif pool.status == 'locked' %}Live standings{% else %}Final standings{% endif %}</div>
 <div class="standings{% if pool.status == 'open' %} standings-compact{% endif %}" id="standings" data-status="{{ pool.status }}">
     {% for row in standings %}{% if not (pool.status == 'open' and row.is_bookies) %}
-    <div class="standing-row{% if row.is_me %} is-me{% endif %}{% if row.is_bookies %} is-bookies{% endif %}{% if pool.status != 'open' and row.rank == 1 and row.score > 0 %} is-leader{% endif %}"
+    <div data-saved="{{ 'true' if row.saved else 'false' }}" data-name="{{ row.name }}" class="standing-row{% if row.is_me %} is-me{% endif %}{% if row.is_bookies %} is-bookies{% endif %}{% if pool.status != 'open' and row.rank == 1 and row.score > 0 %} is-leader{% endif %}"
          data-key="{{ row.key }}" data-score="{{ row.score }}" data-rank="{{ row.rank }}">
         {% if pool.status != 'open' %}<span class="standing-rank">{{ row.rank }}</span>{% endif %}
         <span class="avatar-ring">{{ avatar(row) }}</span>
         <span class="standing-name">
             {{ row.name }}{% if row.is_me %} <span class="you">you</span>{% endif %}
             {% if row.is_bookies %}<small>always picks the favourite</small>
-            {% elif pool.status == 'open' %}<small>{% if row.done %}card complete{% else %}{{ row.picked }} of {{ pool.matches|length }} picked{% endif %}</small>{% endif %}
+            {% elif pool.status == 'open' %}<small>{% if row.saved %}picks saved{% elif row.ever_saved %}changing picks{% else %}{{ row.picked }} of {{ pool.matches|length }} picked{% endif %}</small>{% endif %}
         </span>
         {% if pool.status == 'open' %}
-            {% if row.done and not row.is_bookies %}<span class="done-check" aria-label="Card complete"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>{% endif %}
+            {% if row.saved and not row.is_bookies %}<span class="done-check" aria-label="Picks saved"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>{% endif %}
         {% else %}
             <span class="standing-delta"></span>
             <span class="standing-score">{{ '%.1f'|format(row.score) }}</span>
@@ -225,7 +235,7 @@
         <div class="method-row round-row{% if not (my_pred and my_pred.pick_method == 'ko') %} is-hidden{% endif %}">
             <span class="kicker muted">Round <span class="gold">+{{ round_bonus }}</span></span>
             <div class="chips">
-                {% for r in range(1, max_rounds + 1) %}
+                {% for r in range(1, match.rounds + 1) %}
                 <button type="button" class="opt-chip round-chip{% if my_pred and my_pred.pick_round == r %} on{% endif %}" data-round="{{ r }}" aria-pressed="{{ 'true' if my_pred and my_pred.pick_round == r else 'false' }}" aria-label="Round {{ r }}">{{ r }}</button>
                 {% endfor %}
             </div>
@@ -324,7 +334,7 @@
                 <div class="result-group result-round">
                     <span class="kicker muted">Round</span>
                     <div class="chips">
-                        {% for r in range(1, max_rounds + 1) %}
+                        {% for r in range(1, match.rounds + 1) %}
                         <label class="radio-chip round-chip"><input type="radio" name="round" value="{{ r }}" {% if match.result_round == r %}checked{% endif %}><span>{{ r }}</span></label>
                         {% endfor %}
                     </div>
@@ -766,11 +776,11 @@ function showSaveState(text, cls) {
     if (!el) return;
     clearTimeout(saveTimer);
     el.textContent = text; el.className = 'save-state' + (cls ? ' ' + cls : '');
-    if (cls === 'ok') saveTimer = setTimeout(function() { el.textContent = ''; }, 1500);
+    if (cls === 'ok') saveTimer = setTimeout(function() { el.textContent = ''; }, 1200);
 }
 function postPick(payload) {
     pickPending++;
-    showSaveState('Saving…');
+    showSaveState('Syncing…');
     var run = function() {
         return fetch('/pool/' + POOL_ID + '/pick', {
             method: 'POST',
@@ -781,10 +791,10 @@ function postPick(payload) {
     var result = pickQueue.then(run, run);
     pickQueue = result.then(function() {}, function() {});
     return result.then(function(j) {
-        pickPending--; if (!pickPending) showSaveState('Saved', 'ok');
+        pickPending--; if (!pickPending) showSaveState('✓', 'ok');
         return j;
     }, function(err) {
-        pickPending--; showSaveState('Not saved', 'bad');
+        pickPending--; showSaveState('Not stored', 'bad');
         throw err;
     });
 }
@@ -823,7 +833,9 @@ function applyStats(j) {
     set('stat-underdogs-s', j.underdogs === 1 ? '' : 's');
     set('stat-bookies', j.bookies_max.toFixed(1));
     var mine = document.querySelector('.standing-row.is-me .standing-name small');
-    if (mine && j.total) mine.textContent = j.picked >= j.total ? 'card complete' : j.picked + ' of ' + j.total + ' picked';
+    if (mine && j.total) mine.textContent = j.saved ? 'picks saved' : (j.ever_saved ? 'changing picks' : j.picked + ' of ' + j.total + ' picked');
+    var row = document.getElementById('submit-row');
+    if (row && j.saved !== undefined) { row.dataset.saved = j.saved ? 'true' : 'false'; row.dataset.ever = j.ever_saved ? 'true' : 'false'; renderSubmit(); }
     var bar = document.getElementById('stat-progress');
     if (bar && j.total) bar.style.width = Math.round(100 * j.picked / j.total) + '%';
     document.querySelectorAll('.fight').forEach(function(f) {
@@ -867,7 +879,7 @@ document.querySelectorAll('.fight').forEach(function(fight) {
             if (navigator.vibrate) navigator.vibrate(25);
             if (mp) mp.classList.remove('is-hidden');
             openHow(true);
-            refreshCalls();
+            refreshCalls(); markChanged();
             postPick({ match_id: matchId, pick: pick }).then(function(j) { if (!pickPending) applyStats(j); }).catch(function(err) {
                 corners.forEach(function(c) { c.classList.remove('picked', 'slam'); });
                 if (before) before.classList.add('picked');
@@ -916,6 +928,7 @@ document.querySelectorAll('.fight').forEach(function(fight) {
                     if (mp.dataset.method !== 'ko') mp.dataset.round = '';
                 }
                 renderMethod();   // show the tap at once, save in the background
+                markChanged();
                 if (navigator.vibrate) navigator.vibrate(12);
                 postPick(payload).then(function(j) {
                     if (!pickPending) {
@@ -945,6 +958,7 @@ document.querySelectorAll('.fight').forEach(function(fight) {
                 });
             };
             paint(want ? fight : null);   // show the tap at once
+            markChanged();
             if (want && navigator.vibrate) navigator.vibrate([20, 40, 60]);
             postPick({ match_id: matchId, boost: want }).then(function(j) {
                 if (!pickPending) applyStats(j);
@@ -952,6 +966,79 @@ document.querySelectorAll('.fight').forEach(function(fight) {
         });
     }
 });
+
+// ---- 'Save my picks': the moment you say you are done ----
+function renderSubmit() {
+    var row = document.getElementById('submit-row'), btn = document.getElementById('submit-btn');
+    if (!row || !btn) return;
+    var picked = document.querySelectorAll('.fight button.corner.picked').length;
+    var total = document.querySelectorAll('.fight.compact').length;
+    var saved = row.dataset.saved === 'true', ever = row.dataset.ever === 'true';
+    row.classList.toggle('is-saved', saved);
+    btn.disabled = !picked || saved;
+    if (!picked) btn.textContent = 'Pick fighters, then save your picks';
+    else if (saved) btn.textContent = '✓ Picks saved · ' + picked + '/' + total;
+    else if (ever) btn.textContent = 'Save changes';
+    else btn.textContent = 'Save my picks · ' + picked + '/' + total;
+}
+function markChanged() {
+    var row = document.getElementById('submit-row');
+    if (row && row.dataset.saved === 'true') { row.dataset.saved = 'false'; }
+    var warn = document.getElementById('submit-warn'); if (warn) warn.hidden = true;
+    renderSubmit();
+}
+(function() {
+    var btn = document.getElementById('submit-btn');
+    if (!btn) return;
+    var warn = document.getElementById('submit-warn');
+    function send() {
+        warn.hidden = true;
+        btn.disabled = true; btn.classList.add('is-busy'); btn.textContent = 'Saving';
+        pickQueue.then(function() {   // wait until every pick is stored first
+            return fetch('/pool/' + POOL_ID + '/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+                .then(function(r) { return r.json().then(function(j) { if (!r.ok || !j.ok) throw new Error(j.error || 'Could not save'); return j; }); });
+        }).then(function(j) {
+            btn.classList.remove('is-busy');
+            applyStats(j);
+            if (navigator.vibrate) navigator.vibrate([15, 30, 15]);
+            toast('Picks saved. The others can see you are done, not what you picked.', 'success');
+        }).catch(function(err) {
+            btn.classList.remove('is-busy'); renderSubmit(); toast(err.message, 'error');
+        });
+    }
+    btn.addEventListener('click', function() {
+        var total = document.querySelectorAll('.fight.compact').length;
+        var picked = document.querySelectorAll('.fight button.corner.picked').length;
+        var calls = document.querySelectorAll('.fight.needs-call').length;
+        var bits = [];
+        if (total - picked) bits.push((total - picked) + (total - picked === 1 ? ' fight has' : ' fights have') + ' no pick');
+        if (calls) bits.push(calls + (calls === 1 ? ' pick has' : ' picks have') + ' no finish call');
+        if (!bits.length) { send(); return; }
+        document.getElementById('submit-warn-text').textContent = bits.join(' and ') + '. Save anyway? You can still change everything until the pool locks.';
+        warn.hidden = false;
+    });
+    document.getElementById('submit-anyway').addEventListener('click', send);
+    document.getElementById('submit-finish').addEventListener('click', function() {
+        warn.hidden = true;
+        var f = document.querySelector('.fight.compact:not(:has(button.corner.picked))') || document.querySelector('.fight.needs-call');
+        if (!f) return;
+        if (f.classList.contains('needs-call')) { var how = f.querySelector('.how-btn'); if (how && !f.classList.contains('is-open')) how.click(); }
+        f.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+    });
+    renderSubmit();
+})();
+
+// ---- Someone else saved their picks since this page last looked: say so ----
+(function() {
+    var rows = document.querySelectorAll('.standing-row[data-name]:not(.is-me):not(.is-bookies)');
+    if (!rows.length) return;
+    var key = 'pp-saved-' + POOL_ID, seen = null;
+    try { seen = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (e) {}
+    var now = [];
+    rows.forEach(function(r) { if (r.dataset.saved === 'true') now.push(r.dataset.name); });
+    if (seen) now.forEach(function(n) { if (seen.indexOf(n) < 0) toast('', 'info').textContent = n + ' saved their picks.'; });   // names are typed by people: never as HTML
+    try { sessionStorage.setItem(key, JSON.stringify(now)); } catch (e) {}
+})();
 
 refreshCalls();
 
