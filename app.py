@@ -2170,7 +2170,8 @@ def bracket_ready(pool):
     if not event:
         return [], None
     by_slug = {f['type_slug']: f for f in event['fights'] if f.get('type_slug')}
-    in_pool = {m.glory_fight_id: m for m in pool.matches if m.glory_fight_id}
+    in_pool = {m.glory_fight_id: m for m in pool.matches if m.glory_fight_id
+               and not ('winner' in (m.participant_a or '').lower() and 'winner' in (m.participant_b or '').lower())}
     ready = []
     for slug, slot in by_slug.items():
         feeders = _bracket_feeders(slug)
@@ -2184,6 +2185,23 @@ def bracket_ready(pool):
 
 def _winner_name(match):
     return match.participant_a if match.result == 'a' else match.participant_b
+
+
+def _bracket_placeholders(pool, slot):
+    """Hand-made stand-ins for this slot without a result, e.g. 'Quarterfinal 1 Winner' vs 'Quarterfinal 2 Winner'."""
+    feeders = [f.replace('-', '') for f in (_bracket_feeders(slot.get('type_slug')) or [])]
+    if len(feeders) != 2:
+        return []
+    f0, f1 = feeders
+    found = []
+    for m in pool.matches:
+        if m.result:
+            continue
+        a = re.sub(r'[^a-z0-9]', '', (m.participant_a or '').lower())
+        b = re.sub(r'[^a-z0-9]', '', (m.participant_b or '').lower())
+        if 'winner' in a and 'winner' in b and ((f0 in a and f1 in b) or (f1 in a and f0 in b)):
+            found.append(m)
+    return found
 
 
 @app.route('/pool/<pool_id>/bracket.json')
@@ -2219,6 +2237,11 @@ def bracket_add(pool_id):
         flash('That fight is not ready to add yet.', 'error')
         return redirect(url_for('pool_view', pool_id=pool_id))
     slot, ma, mb = found
+    stale = _bracket_placeholders(pool, slot)
+    stale += [m for m in pool.matches if m.glory_fight_id == slot_id and not m.result and m not in stale]
+    for m in stale:
+        pool.matches.remove(m)
+        db.session.delete(m)
     match = Match(pool_id=pool.id, participant_a=_winner_name(ma), participant_b=_winner_name(mb),
                   multiplier=2 if slot.get('is_title') else 1, order=len(pool.matches),
                   glory_fight_id=slot_id, card_label=slot['label'] or None, data_fetched=True, late=True)
