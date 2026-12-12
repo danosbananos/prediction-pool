@@ -19,6 +19,10 @@
             <small class="muted">{{ people.get(pool.id, 0) }} players · {{ fights.get(pool.id, 0) }} fights{% if pool.created_at %} · made {{ pool.created_at.strftime('%-d %b %Y') }}{% endif %}</small>
         </div>
         <span class="status-badge status-{{ pool.status }}">{{ pool.status | capitalize }}</span>
+        <form method="post" action="{{ url_for('admin_delete_pool', pool_id=pool.id) }}"
+              onsubmit='return confirm({{ ("Delete " ~ pool.name ~ " with all players and picks? This cannot be undone.")|tojson }})'>
+            <button class="btn btn-danger btn-sm" type="submit">Delete</button>
+        </form>
     </div>
     {% else %}
     <p><small class="muted">No pools yet.</small></p>

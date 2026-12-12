@@ -1,0 +1,54 @@
+{% extends "admin_base.html" %}
+{% block admin_sub %}Picks of {{ person.display_name }} · {{ pool.name }}{% endblock %}
+
+{% block admin_content %}
+<form method="post" class="card" style="margin-top: 0.75rem;">
+    <div class="section-title" style="margin-top: 0;">Picks of {{ person.display_name }}</div>
+    <p style="margin-bottom: 0.5rem;"><small class="muted">You can change these at any time, also when the pool is locked or a fight is over. The standings follow at once.</small></p>
+    {% for m in pool.matches %}
+    {% set pr = mine.get(m.id) %}
+    <div class="pick-edit">
+        <div class="pick-title">{{ m.participant_a }} <small class="muted">vs</small> {{ m.participant_b }}
+            {% if m.result %}<small class="muted">· won by {{ m.participant_a if m.result == 'a' else m.participant_b if m.result == 'b' else m.result }}{% if pr %} · {{ pr.points() }} pts{% endif %}</small>{% endif %}
+        </div>
+        <div class="pick-fields">
+            <select name="pick_{{ m.id }}" aria-label="Winner">
+                <option value="">No pick</option>
+                <option value="a" {{ 'selected' if pr and pr.pick == 'a' }}>{{ m.participant_a }}</option>
+                <option value="b" {{ 'selected' if pr and pr.pick == 'b' }}>{{ m.participant_b }}</option>
+            </select>
+            <select name="method_{{ m.id }}" aria-label="How">
+                <option value="">No call</option>
+                {% for key, label in methods.items() %}
+                <option value="{{ key }}" {{ 'selected' if pr and pr.pick_method == key }}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            <select name="round_{{ m.id }}" aria-label="Round">
+                <option value="">Round</option>
+                {% for r in range(1, m.rounds + 1) %}
+                <option value="{{ r }}" {{ 'selected' if pr and pr.pick_round == r }}>R{{ r }}</option>
+                {% endfor %}
+            </select>
+            <label class="pick-boost"><input type="radio" name="boost" value="{{ m.id }}" {{ 'checked' if pr and pr.boost }}> x2</label>
+        </div>
+    </div>
+    {% else %}
+    <p><small class="muted">No fights in this pool yet.</small></p>
+    {% endfor %}
+    {% if pool.matches %}
+    <label class="pick-boost" style="margin-top: 0.75rem;"><input type="radio" name="boost" value="" {{ 'checked' if not (mine.values()|selectattr('boost')|list) }}> No x2 (Lock of the Night)</label>
+    <button type="submit" class="btn btn-primary btn-full mt-2">Save picks</button>
+    {% endif %}
+</form>
+<p class="text-center mt-2"><small class="muted"><a href="{{ url_for('admin_pool', pool_id=pool.id) }}">Back to {{ pool.name }}</a></small></p>
+<style>
+    .pick-edit { padding: 0.75rem 0; border-top: 1px solid var(--border); }
+    .pick-title { font-weight: 600; color: var(--text); margin-bottom: 0.45rem; }
+    .pick-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; align-items: center; }
+    .pick-fields select { margin: 0; padding: 0.5rem 0.6rem; font-size: 0.9rem; min-height: 44px; }
+    .pick-fields select:first-child { grid-column: 1 / -1; }
+    .pick-boost { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; text-transform: none; letter-spacing: 0; font-size: 0.9rem; color: var(--text); min-height: 44px; }
+    .pick-boost input { width: auto; margin: 0; }
+    .pick-fields .pick-boost { grid-column: 1 / -1; }
+</style>
+{% endblock %}
