@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+
+{% block title %}Admin — Prediction Pool{% endblock %}
+{% block header %}Admin{% endblock %}
+{% block subheader %}{% block admin_sub %}{% endblock %}{% endblock %}
+
+{% block content %}
+{% include "admin_nav.html" %}
+{% block admin_content %}{% endblock %}
+{% endblock %}

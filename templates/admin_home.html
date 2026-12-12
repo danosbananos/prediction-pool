@@ -1,0 +1,27 @@
+{% extends "admin_base.html" %}
+{% block admin_sub %}Signed in as {{ current_admin().username }}{% endblock %}
+
+{% block admin_content %}
+<div class="card" style="margin-top: 0.75rem;">
+    <div class="admin-stats">
+        <small class="muted"><b>{{ pools|length }}</b>pools</small>
+        <small class="muted"><b>{{ people.values()|sum }}</b>players</small>
+        <small class="muted"><b>{{ fighter_count }}</b>fighters</small>
+    </div>
+</div>
+
+<div class="card" style="margin-top: 0.75rem;">
+    <div class="section-title" style="margin-top: 0;">All Pools</div>
+    {% for pool in pools %}
+    <div class="admin-row">
+        <div class="grow">
+            <a class="name" href="{{ url_for('admin_pool', pool_id=pool.id) }}">{{ pool.name }}</a>
+            <small class="muted">{{ people.get(pool.id, 0) }} players · {{ fights.get(pool.id, 0) }} fights{% if pool.created_at %} · made {{ pool.created_at.strftime('%-d %b %Y') }}{% endif %}</small>
+        </div>
+        <span class="status-badge status-{{ pool.status }}">{{ pool.status | capitalize }}</span>
+    </div>
+    {% else %}
+    <p><small class="muted">No pools yet.</small></p>
+    {% endfor %}
+</div>
+{% endblock %}

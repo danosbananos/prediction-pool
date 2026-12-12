@@ -8,7 +8,7 @@
 {% if return_pool %}
 <a href="{{ url_for('pool_view', pool_id=return_pool) }}#tab-pool" class="settings-gear" title="Back to Pool">&#8592;</a>
 {% else %}
-<a href="{{ url_for('global_settings') }}" class="settings-gear" title="Back to Settings">&#8592;</a>
+<a href="{{ url_for('global_settings') if is_admin() else url_for('home') }}" class="settings-gear" title="Back">&#8592;</a>
 {% endif %}
 {% endblock %}
 
@@ -134,13 +134,13 @@
 
     <div style="display: flex; gap: 0.75rem; margin-top: 0.5rem; margin-bottom: 2rem;">
         <button type="submit" class="btn btn-primary" style="flex: 1;">Save Fighter</button>
-        {% if fighter %}
-        <button type="button" class="btn btn-danger" onclick="if(confirm('Delete {{ fighter.name }}? This cannot be undone.')){document.getElementById('delete-form').submit();}">Delete</button>
+        {% if fighter and is_admin() %}
+        <button type="button" class="btn btn-danger" onclick='if(confirm({{ ("Delete " ~ fighter.name ~ "? This cannot be undone.")|tojson }})){document.getElementById("delete-form").submit();}'>Delete</button>
         {% endif %}
     </div>
 </form>
 
-{% if fighter %}
+{% if fighter and is_admin() %}
 <form id="delete-form" method="post" action="{{ url_for('fighter_delete', fighter_id=fighter.id) }}" style="display: none;"></form>
 {% endif %}
 {% endblock %}

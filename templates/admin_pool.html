@@ -1,0 +1,52 @@
+{% extends "admin_base.html" %}
+{% block admin_sub %}{{ pool.name }}{% endblock %}
+
+{% block admin_content %}
+<div class="card" style="margin-top: 0.75rem;">
+    <div class="admin-row">
+        <div class="grow">
+            <span class="name">{{ pool.name }}</span>
+            <small class="muted">{{ pool.matches|length }} fights · {{ pool.status }}</small>
+        </div>
+        <a class="btn btn-outline btn-sm" href="{{ url_for('pool_view', pool_id=pool.id) }}">Open pool</a>
+    </div>
+    <p style="margin-top: 0.5rem;"><small class="muted">As admin you can manage every pool: the Manage tab is open for you there.</small></p>
+</div>
+
+<div class="card" style="margin-top: 0.75rem;">
+    <div class="section-title" style="margin-top: 0;">Players</div>
+    {% for p in pool.participants %}
+    {% set wait = locked_minutes(p) %}
+    <div class="admin-row">
+        <div class="grow">
+            <span class="name">{{ p.display_name }}{% if pool.creator_participant_id == p.id %} <small class="muted">· creator</small>{% endif %}</span>
+            <small class="muted">{{ p.predictions|length }} picks{% if wait %} · locked out for {{ wait }} min{% endif %}</small>
+        </div>
+        {% if wait %}
+        <form method="post" action="{{ url_for('admin_unlock', pool_id=pool.id, participant_id=p.id) }}">
+            <button class="btn btn-outline btn-sm" type="submit">Unlock</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('admin_reset_pin', pool_id=pool.id, participant_id=p.id) }}">
+            <input type="text" name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="New PIN" required autocomplete="off" data-1p-ignore aria-label="New PIN for {{ p.display_name }}">
+            <button class="btn btn-outline btn-sm" type="submit">Set PIN</button>
+        </form>
+        <form method="post" action="{{ url_for('admin_delete_participant', pool_id=pool.id, participant_id=p.id) }}"
+              onsubmit='return confirm({{ ("Remove " ~ p.display_name ~ " and all their picks? This cannot be undone.")|tojson }})'>
+            <button class="btn btn-danger btn-sm" type="submit">Remove</button>
+        </form>
+    </div>
+    {% else %}
+    <p><small class="muted">Nobody joined yet.</small></p>
+    {% endfor %}
+</div>
+
+<div class="card" style="margin-top: 0.75rem;">
+    <div class="section-title" style="margin-top: 0;">Delete Pool</div>
+    <p style="margin-bottom: 0.75rem;"><small class="muted">Removes the pool with all its players, picks and results.</small></p>
+    <form method="post" action="{{ url_for('admin_delete_pool', pool_id=pool.id) }}"
+          onsubmit="return confirm('Delete this pool with all picks? This cannot be undone.')">
+        <button class="btn btn-danger" type="submit">Delete pool</button>
+    </form>
+</div>
+{% endblock %}

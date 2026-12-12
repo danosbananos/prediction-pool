@@ -1,0 +1,27 @@
+<nav class="admin-nav">
+    {% for endpoint, label in admin_sections %}
+    <a href="{{ url_for(endpoint) }}" class="{{ 'on' if request.endpoint == endpoint else '' }}">{{ label }}</a>
+    {% endfor %}
+    <form method="post" action="{{ url_for('admin_logout') }}">
+        <button type="submit" title="Signed in as {{ current_admin().username }}">Sign out</button>
+    </form>
+</nav>
+<style>
+    .admin-nav { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 1rem 0 0.25rem; }
+    .admin-nav form { margin: 0 0 0 auto; }
+    .admin-nav a, .admin-nav button {
+        font-family: var(--font-condensed); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em;
+        text-transform: uppercase; text-decoration: none; color: var(--text-muted); background: none;
+        border: 1px solid var(--border-light); border-radius: 999px; padding: 0.4rem 0.85rem; cursor: pointer;
+        min-height: 36px; display: inline-flex; align-items: center;
+    }
+    .admin-nav a.on { color: var(--text); border-color: var(--gold, #d4a843); }
+    .admin-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.7rem 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+    .admin-row:first-of-type { border-top: 0; }
+    .admin-row .grow { flex: 1; min-width: 9rem; }
+    .admin-row .name { font-weight: 600; color: var(--text); text-decoration: none; display: block; }
+    .admin-row form { margin: 0; display: flex; gap: 0.4rem; align-items: center; }
+    .admin-row input { margin: 0; width: 6.5rem; padding: 0.45rem 0.6rem; font-size: 0.85rem; }
+    .admin-stats { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+    .admin-stats b { display: block; font-family: var(--font-condensed); font-size: 1.5rem; color: var(--text); }
+</style>

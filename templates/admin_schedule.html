@@ -1,10 +1,9 @@
-{% extends "base.html" %}
+{% extends "admin_base.html" %}
 
 {% block title %}Upload a running order{% endblock %}
-{% block header %}Running order{% endblock %}
-{% block subheader %}Upload the programme with start times. You check every change before it goes live.{% endblock %}
+{% block admin_sub %}Upload the programme with start times. You check every change before it goes live.{% endblock %}
 
-{% block content %}
+{% block admin_content %}
 <form method="post" enctype="multipart/form-data" class="card sch-card" style="margin-top: 1.5rem;">
     <label for="sch-target">Event</label>
     {% if targets %}
