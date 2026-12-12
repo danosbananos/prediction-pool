@@ -48,8 +48,12 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 if database_url.startswith('postgresql'):
     # Check connections before use and refresh them regularly, so a connection the
     # database or proxy dropped never makes a request hang.
-    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True, 'pool_recycle': 280,
-                                               'pool_size': 5, 'max_overflow': 10}
+    # Opening a connection costs several round trips, so keep them open (TCP keepalives stop
+    # proxies from dropping idle ones) instead of replacing them every few minutes.
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'pool_pre_ping': True, 'pool_recycle': 1500, 'pool_size': 8, 'max_overflow': 10,
+        'connect_args': {'keepalives': 1, 'keepalives_idle': 30, 'keepalives_interval': 10, 'keepalives_count': 3},
+    }
 # Keep people signed in on their phone for a year (cookie survives browser restarts)
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=365)
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
@@ -488,10 +492,11 @@ def _ordinal(n):
 def get_pool_or_404(pool_id):
     # Load the pool with its fights, players and picks in a handful of queries
     # instead of one query per fight and per player.
-    from sqlalchemy.orm import selectinload
+    # Every query is a round trip to the database, so the whole pool comes in two.
+    from sqlalchemy.orm import joinedload, selectinload
     pool = db.session.get(Pool, pool_id, options=[
-        selectinload(Pool.matches).selectinload(Match.predictions),
-        selectinload(Pool.participants).selectinload(Participant.predictions),
+        joinedload(Pool.matches).joinedload(Match.predictions),
+        selectinload(Pool.participants).joinedload(Participant.predictions),
     ])
     if not pool:
         abort(404)
@@ -1125,8 +1130,56 @@ def season(pool_id):
 
 @app.route('/pool/<pool_id>/state.json')
 def pool_state(pool_id):
-    pool = get_pool_or_404(pool_id)
-    resp = jsonify({'version': pool_state_version(pool), 'status': pool.status})
+    # Every open phone asks this every few seconds: answer from memory when we can.
+    now = _time.monotonic()
+    hit = _state_cache.get(pool_id)
+    if hit and hit[0] > now:
+        payload = hit[1]
+    else:
+        pool = get_pool_or_404(pool_id)
+        payload = {'version': pool_state_version(pool), 'status': pool.status}
+        lock = pool.lock_time
+        ttl = STATE_CACHE_SECONDS
+        if lock:   # never sit on a stale answer across the automatic lock
+            ttl = max(0.0, min(ttl, (lock - datetime.utcnow()).total_seconds()))
+        _state_cache[pool_id] = (now + ttl, payload)
+    resp = jsonify(payload)
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+STATE_CACHE_SECONDS = 3
+_state_cache = {}
+
+
+@app.after_request
+def _forget_state(resp):
+    """Anything that changes a pool makes the next poll look at the database again."""
+    if request.method != 'GET':
+        pid = (request.view_args or {}).get('pool_id')
+        if pid:
+            _state_cache.pop(pid, None)
+    return resp
+
+
+@app.route('/healthz')
+def healthz():
+    """How far away is the database? (No secrets: only the kind of address and timings.)"""
+    from sqlalchemy import text
+    host = ''
+    try:
+        host = db.engine.url.host or ''
+    except Exception:
+        pass
+    kind = 'private network' if host.endswith('.railway.internal') else \
+           'public proxy' if ('rlwy.net' in host or 'railway.app' in host) else ('local file' if not host else 'other')
+    trips = []
+    for _ in range(5):
+        t0 = _time.perf_counter()
+        db.session.execute(text('SELECT 1'))
+        trips.append(round(1000 * (_time.perf_counter() - t0), 1))
+    resp = jsonify({'ok': True, 'database_address': kind, 'round_trip_ms': trips,
+                    'app_region': os.environ.get('RAILWAY_REPLICA_REGION') or os.environ.get('RAILWAY_REGION') or 'unknown'})
     resp.headers['Cache-Control'] = 'no-store'
     return resp
 
@@ -1143,19 +1196,20 @@ def save_pick(pool_id):
         match_id = int(data.get('match_id'))
     except (TypeError, ValueError):
         return jsonify({'ok': False, 'error': 'Unknown fight.'}), 400
-    match = db.session.get(Match, match_id)
-    if not match or match.pool_id != pool.id:
+    # The pool is already loaded with its fights and picks: no extra queries needed here.
+    match = next((m for m in pool.matches if m.id == match_id), None)
+    if not match:
         return jsonify({'ok': False, 'error': 'Unknown fight.'}), 404
     if not match.picks_open:
         return jsonify({'ok': False, 'error': 'Picks are locked.'}), 409
 
-    pred = Prediction.query.filter_by(participant_id=me.id, match_id=match.id).first()
+    pred = next((p for p in me.predictions if p.match_id == match.id), None)
     pick = data.get('pick')
     if pick in ('a', 'b'):
         if pred:
             pred.pick = pick
         else:
-            pred = Prediction(participant_id=me.id, match_id=match.id, pick=pick, boost=False)
+            pred = Prediction(participant=me, match=match, pick=pick, boost=False)
             db.session.add(pred)
 
     if 'method' in data:
@@ -1186,7 +1240,6 @@ def save_pick(pool_id):
             pred.boost = False
 
     db.session.commit()
-    db.session.refresh(me)
     stats = card_stats(pool, me)
     stats['ok'] = True
     stats['potential'] = {str(p.match_id): p.max_points() for p in me.predictions}

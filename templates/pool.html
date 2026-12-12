@@ -124,11 +124,13 @@
         <span><strong id="stat-picked">{{ stats.picked }}</strong>/{{ stats.total }} picked</span>
         <span>max <strong class="gold" id="stat-max">{{ '%.1f'|format(stats.max_points) }}</strong> pts</span>
         {% if has_bookies %}<span>Bookies <strong id="stat-bookies">{{ '%.1f'|format(stats.bookies_max) }}</strong></span>{% endif %}
+        <span class="save-state" id="save-state" aria-live="polite"></span>
         <span class="mycard-boost" id="boost-status" data-on="{{ 'true' if stats.boost_match_id else 'false' }}" title="Lock of the Night">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
             <span id="boost-status-text" class="sr-only">{% if stats.boost_match_id %}Lock of the Night is set. It doubles that pick.{% else %}Lock of the Night not used yet. Boost one pick to double it.{% endif %}</span>
         </span>
     </div>
+    <button type="button" class="calls-open" id="calls-open" hidden></button>
     <div class="progress"><div class="progress-fill" id="stat-progress" style="width: {{ (100 * stats.picked / stats.total)|round|int if stats.total else 0 }}%"></div></div>
     <span hidden><span id="stat-underdogs">{{ stats.underdogs }}</span><span id="stat-underdogs-s"></span></span>
 </div>
@@ -235,7 +237,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
             <span class="boost-label">{% if my_pred and my_pred.boost %}Lock ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
         </button>{% endif %}
-        {% if pool.status == 'open' %}<button type="button" class="how-btn" aria-expanded="false"><span class="how-label">{% if my_pred and my_pred.method_text %}{{ my_pred.method_text }}{% else %}How? +{{ method_bonus }}{% endif %}</span></button>{% endif %}
+        {% if pool.status == 'open' %}<button type="button" class="how-btn" aria-expanded="false"><span class="how-label">{% if my_pred and my_pred.pick_method == 'ko' and not my_pred.pick_round %}KO · round? +{{ round_bonus }}{% elif my_pred and my_pred.method_text %}{{ my_pred.method_text }}{% else %}How? +{{ method_bonus }}{% endif %}</span></button>{% endif %}
         <span class="potential"><span class="potential-num">{% if my_pred %}+{{ '%.1f'|format(my_pred.max_points()) }}{% endif %}</span><small>{% if my_pred %} max pts{% else %}Tap a fighter{% endif %}</small></span>
     </footer>
     {% endif %}
@@ -755,13 +757,62 @@ function sharePool() {
 var POOL_ID = '{{ pool.id }}';
 var BOOST_FACTOR = {{ boost_factor }};
 var METHOD_BONUS = {{ method_bonus }};
+var ROUND_BONUS = {{ round_bonus }};
 
+// Picks show at once and save in the background, one after the other so answers never cross.
+var pickQueue = Promise.resolve(), pickPending = 0, saveTimer;
+function showSaveState(text, cls) {
+    var el = document.getElementById('save-state');
+    if (!el) return;
+    clearTimeout(saveTimer);
+    el.textContent = text; el.className = 'save-state' + (cls ? ' ' + cls : '');
+    if (cls === 'ok') saveTimer = setTimeout(function() { el.textContent = ''; }, 1500);
+}
 function postPick(payload) {
-    return fetch('/pool/' + POOL_ID + '/pick', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-    }).then(function(r) { return r.json().then(function(j) { if (!r.ok || !j.ok) throw new Error(j.error || 'Could not save'); return j; }); });
+    pickPending++;
+    showSaveState('Saving…');
+    var run = function() {
+        return fetch('/pool/' + POOL_ID + '/pick', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }).then(function(r) { return r.json().then(function(j) { if (!r.ok || !j.ok) throw new Error(j.error || 'Could not save'); return j; }); });
+    };
+    var result = pickQueue.then(run, run);
+    pickQueue = result.then(function() {}, function() {});
+    return result.then(function(j) {
+        pickPending--; if (!pickPending) showSaveState('Saved', 'ok');
+        return j;
+    }, function(err) {
+        pickPending--; showSaveState('Not saved', 'bad');
+        throw err;
+    });
+}
+window.addEventListener('beforeunload', function(e) { if (pickPending) { e.preventDefault(); e.returnValue = ''; } });
+
+// Which picked fights still miss a bonus call (how it ends, and the round for a KO)?
+function refreshCalls() {
+    var open = [];
+    document.querySelectorAll('.fight.compact').forEach(function(f) {
+        var mp = f.querySelector('.method-pick'), how = f.querySelector('.how-btn');
+        if (!mp || !how) return;
+        var picked = !!f.querySelector('button.corner.picked');
+        var todo = picked && (!mp.dataset.method || (mp.dataset.method === 'ko' && !mp.dataset.round));
+        how.classList.toggle('todo', todo);
+        f.classList.toggle('needs-call', todo);
+        if (todo) open.push(f);
+    });
+    var btn = document.getElementById('calls-open');
+    if (btn) {
+        btn.hidden = !open.length;
+        btn.textContent = open.length === 1 ? '1 pick has no finish call yet · bonus points →' : open.length + ' picks have no finish call yet · bonus points →';
+        btn.onclick = function() {
+            var f = open[0]; if (!f) return;
+            var how = f.querySelector('.how-btn');
+            if (how && !f.classList.contains('is-open')) how.click();
+            f.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+        };
+    }
 }
 
 function applyStats(j) {
@@ -816,9 +867,11 @@ document.querySelectorAll('.fight').forEach(function(fight) {
             if (navigator.vibrate) navigator.vibrate(25);
             if (mp) mp.classList.remove('is-hidden');
             openHow(true);
-            postPick({ match_id: matchId, pick: pick }).then(applyStats).catch(function(err) {
+            refreshCalls();
+            postPick({ match_id: matchId, pick: pick }).then(function(j) { if (!pickPending) applyStats(j); }).catch(function(err) {
                 corners.forEach(function(c) { c.classList.remove('picked', 'slam'); });
                 if (before) before.classList.add('picked');
+                refreshCalls();
                 toast(err.message, 'error');
             });
         });
@@ -846,23 +899,35 @@ document.querySelectorAll('.fight').forEach(function(fight) {
                 c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false');
             });
             if (howBtn) howBtn.querySelector('.how-label').textContent = mp.dataset.method === 'ko'
-                ? 'KO/TKO' + (mp.dataset.round ? ' R' + mp.dataset.round : '')
+                ? (mp.dataset.round ? 'KO/TKO R' + mp.dataset.round : 'KO · round? +' + ROUND_BONUS)
                 : (mp.dataset.method === 'dec' ? 'Decision' : 'How? +' + METHOD_BONUS);
+            refreshCalls();
         };
         mp.querySelectorAll('.opt-chip').forEach(function(chip) {
             chip.addEventListener('click', function() {
                 var payload = { match_id: matchId };
+                var was = { method: mp.dataset.method, round: mp.dataset.round };
                 if (chip.dataset.round) {
                     payload.round = mp.dataset.round === chip.dataset.round ? null : parseInt(chip.dataset.round, 10);
+                    mp.dataset.round = payload.round ? String(payload.round) : '';
                 } else {
                     payload.method = mp.dataset.method === chip.dataset.method ? null : chip.dataset.method;
+                    mp.dataset.method = payload.method || '';
+                    if (mp.dataset.method !== 'ko') mp.dataset.round = '';
                 }
+                renderMethod();   // show the tap at once, save in the background
+                if (navigator.vibrate) navigator.vibrate(12);
                 postPick(payload).then(function(j) {
-                    mp.dataset.method = (j.mine && j.mine.method) || '';
-                    mp.dataset.round = (j.mine && j.mine.round) ? String(j.mine.round) : '';
-                    renderMethod();
+                    if (!pickPending) {
+                        mp.dataset.method = (j.mine && j.mine.method) || '';
+                        mp.dataset.round = (j.mine && j.mine.round) ? String(j.mine.round) : '';
+                        renderMethod();
+                    }
                     applyStats(j);
-                }).catch(function(err) { toast(err.message, 'error'); });
+                }).catch(function(err) {
+                    mp.dataset.method = was.method; mp.dataset.round = was.round; renderMethod();
+                    toast(err.message, 'error');
+                });
             });
         });
     }
@@ -871,13 +936,24 @@ document.querySelectorAll('.fight').forEach(function(fight) {
         boost.addEventListener('click', function() {
             if (!fight.querySelector('button.corner.picked')) { toast('Pick a fighter first, then boost.', 'info'); return; }
             var want = !boost.classList.contains('on');
+            var before = document.querySelector('.fight.boosted');
+            var paint = function(target) {
+                document.querySelectorAll('.fight').forEach(function(f) {
+                    var on = f === target, b = f.querySelector('.boost-btn');
+                    f.classList.toggle('boosted', on);
+                    if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.querySelector('.boost-label').textContent = on ? 'Lock ×' + BOOST_FACTOR : 'Boost'; }
+                });
+            };
+            paint(want ? fight : null);   // show the tap at once
+            if (want && navigator.vibrate) navigator.vibrate([20, 40, 60]);
             postPick({ match_id: matchId, boost: want }).then(function(j) {
-                applyStats(j);
-                if (want && navigator.vibrate) navigator.vibrate([20, 40, 60]);
-            }).catch(function(err) { toast(err.message, 'error'); });
+                if (!pickPending) applyStats(j);
+            }).catch(function(err) { paint(before); toast(err.message, 'error'); });
         });
     }
 });
+
+refreshCalls();
 
 // --- Live mode: remember what we saw, refresh when something changes ----
 var STATE_VERSION = '{{ state_version }}';
