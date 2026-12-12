@@ -282,6 +282,11 @@
             </div>
             {% endfor %}
         </div>
+        {% if can_result and match.revealed and not match.result and pool.status == 'locked' %}
+        <form method="post" action="{{ url_for('unreveal_match', pool_id=pool.id, match_id=match.id) }}" class="reseal">
+            <button type="submit" class="btn-reseal" onclick="return confirm('Seal the picks of this fight again?')">Walkout by mistake? Seal picks again</button>
+        </form>
+        {% endif %}
         {% else %}
         <div class="sealed">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
@@ -304,6 +309,7 @@
         </div>
         {% endif %}
 
+        {% if me and not can_result and is_next and not match.result %}<div class="result-by-note muted">{{ manager_name }} enters the results in this pool.</div>{% endif %}
         {% if can_result %}
         {% if not match.result %}
         <form method="post" action="{{ url_for('enter_result', pool_id=pool.id, match_id=match.id) }}" class="suggestion" data-suggestion="{{ match.id }}" hidden>
@@ -590,6 +596,10 @@
     <input type="text" id="pool-info-name" data-field="name" value="{{ pool.name }}" maxlength="200" autocomplete="off">
     <label for="pool-info-desc">Note for your friends <small class="muted">(optional)</small></label>
     <input type="text" id="pool-info-desc" data-field="description" value="{{ pool.description or '' }}" maxlength="500" autocomplete="off" placeholder="e.g. Loser buys the first round">
+    <label class="autolock-row results-by-row">
+        <span><strong>Only I enter results</strong><small>Walkouts and results by you (and admins). Off: anyone in the pool can.</small></span>
+        <input type="checkbox" id="results-by" class="switch" {% if pool.results_by == 'manager' %}checked{% endif %}>
+    </label>
     <div class="pool-info-foot">
         <span class="quick-saved" id="pool-info-saved" aria-live="polite">Saves as you type</span>
         <form method="post" action="{{ url_for('delete_pool', pool_id=pool.id) }}">
@@ -667,6 +677,14 @@ function switchTab(tabId) {
         });
     }
     var info = document.getElementById('pool-info');
+    var rb = document.getElementById('results-by');
+    if (rb) rb.addEventListener('change', function() {
+        var infoSaved = document.getElementById('pool-info-saved');
+        note(infoSaved, 'Saving…');
+        post('/pool/' + POOL_ID + '/edit', { results_by: rb.checked ? 'manager' : 'all' }).then(function(j) {
+            rb.checked = j.results_by === 'manager'; note(infoSaved, 'Saved', 'ok');
+        }).catch(function(err) { rb.checked = !rb.checked; note(infoSaved, 'Not saved', 'bad'); toast(err.message, 'error'); });
+    });
     if (info) {
         var infoSaved = document.getElementById('pool-info-saved');
         info.querySelectorAll('input[data-field]').forEach(function(input) {

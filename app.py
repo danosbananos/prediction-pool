@@ -217,6 +217,7 @@ class Pool(db.Model):
     event_starts_at = db.Column(db.String(40), nullable=True)  # ISO, UTC
     auto_lock = db.Column(db.Integer, nullable=True)   # NULL = on when a start time is known, 0 = off, 1 = on
     lock_at = db.Column(db.String(40), nullable=True)  # ISO, UTC; NULL = the event's start time
+    results_by = db.Column(db.String(10), nullable=True)  # NULL/'all' = anyone in the pool, 'manager' = creator + admins
 
     @property
     def lock_time(self):
@@ -945,7 +946,7 @@ def card_stats(pool, participant):
 
 def pool_state_version(pool):
     """Cheap fingerprint of everything that should make open pages refresh."""
-    parts = [pool.status, pool.name, str(len(pool.participants)), pool.lock_time_iso]
+    parts = [pool.status, pool.name, str(len(pool.participants)), pool.lock_time_iso, pool.results_by or 'all']
     parts += [f'{p.id}:{p.submitted_sig or ""}' for p in sorted(pool.participants, key=lambda p: p.id)]
     for m in pool.matches:
         parts.append(f"{m.id}:{m.result or '-'}:{m.result_method or '-'}:{m.result_round or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
@@ -1151,7 +1152,7 @@ def pool_view(pool_id):
                            winners=winners,
                            is_manager=is_pool_manager(pool, me),
                            manager_name=pool_manager_name(pool),
-                           can_result=bool(me or session.get(f'creator_{pool.id}')),
+                           can_result=can_enter_results(pool, me),
                            state_version=pool_state_version(pool),
                            odds_api=bool(os.environ.get('ODDS_API_KEY')),
                            has_season=bool(pool.status != 'open' and season_pool_ids(pool)),
@@ -2444,12 +2445,22 @@ def finish_pool(pool_id):
 # Routes — Walkout (unlock picks) and Results: anyone in the pool
 # ---------------------------------------------------------------------------
 
+def can_enter_results(pool, me):
+    """Walkouts and results: anyone in the pool, or only the creator (and admins) when the pool says so."""
+    if pool.results_by == 'manager':
+        return is_pool_manager(pool, me)
+    return bool(me or session.get(f'creator_{pool.id}') or is_admin())
+
+
 def _result_guard(pool):
     """Results and walkouts are for people in the pool, once picks are locked."""
     me = current_participant(pool.id)
-    if not (me or session.get(f'creator_{pool.id}')):
+    if not (me or session.get(f'creator_{pool.id}') or is_admin()):
         flash('Sign in to the pool to do that.', 'error')
         return redirect(url_for('signin', pool_id=pool.id))
+    if not can_enter_results(pool, me):
+        flash(f'Only {pool_manager_name(pool)} enters the results in this pool.', 'error')
+        return redirect(url_for('pool_view', pool_id=pool.id))
     if pool.status == 'open':
         flash('Lock the pool first.', 'error')
         return redirect(url_for('pool_view', pool_id=pool.id))
@@ -2473,6 +2484,25 @@ def reveal_match(pool_id, match_id):
         notify_pool(pool, f'Walkout: {match.participant_a} vs {match.participant_b}',
                     'Picks are unlocked. See who has who.',
                     skip_participant_id=me.id if me else None, anchor=f'#fight-{match.id}')
+    return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
+
+
+@app.route('/pool/<pool_id>/reveal/<int:match_id>/undo', methods=['POST'])
+def unreveal_match(pool_id, match_id):
+    """Walkout tapped by mistake: seal the picks of this fight again (only while it has no result)."""
+    pool = get_pool_or_404(pool_id)
+    match = db.session.get(Match, match_id)
+    if not match or match.pool_id != pool_id:
+        abort(404)
+    denied = _result_guard(pool)
+    if denied:
+        return denied
+    if match.result:
+        flash('This fight has a result. Clear the result first.', 'error')
+    elif match.revealed:
+        match.revealed = False
+        db.session.commit()
+        flash('Picks sealed again.', 'success')
     return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
 
 
@@ -2579,8 +2609,11 @@ def edit_pool(pool_id):
             pool.name = name
         if 'description' in data:
             pool.description = str(data.get('description') or '').strip()[:500]
+        if 'results_by' in data:
+            pool.results_by = 'manager' if data.get('results_by') == 'manager' else None
         db.session.commit()
-        return jsonify({'ok': True, 'name': pool.name, 'description': pool.description or ''})
+        return jsonify({'ok': True, 'name': pool.name, 'description': pool.description or '',
+                        'results_by': pool.results_by or 'all'})
     name = request.form.get('name', '').strip()
     description = request.form.get('description', '').strip()
     if name:
@@ -3710,6 +3743,7 @@ with app.app_context():
     _ensure_column('participant', 'submitted_at', 'TIMESTAMP')
     _ensure_column('participant', 'submitted_sig', 'VARCHAR(16)')
     _ensure_column('pool', 'lock_at', 'VARCHAR(40)')
+    _ensure_column('pool', 'results_by', 'VARCHAR(10)')
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')
