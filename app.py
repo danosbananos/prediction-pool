@@ -589,7 +589,7 @@ def notify_pool(pool, title, body, skip_participant_id=None, anchor='', per_part
                 if extra:
                     text = f'{body} {extra}'.strip()
             jobs.append((sub.id, {'endpoint': sub.endpoint, 'keys': {'p256dh': sub.p256dh, 'auth': sub.auth}},
-                         {'title': title, 'body': text, 'url': url, 'tag': f'pool-{pool.id}'}))
+                         {'title': title, 'body': text, 'url': url, 'tag': f'pool-{pool.id}{anchor}'}))
         import threading
         contact = request.url_root.rstrip('/')
         if contact.startswith('http://'):
@@ -597,6 +597,17 @@ def notify_pool(pool, title, body, skip_participant_id=None, anchor='', per_part
         threading.Thread(target=_send_pushes, args=(jobs, contact), daemon=True).start()
     except Exception:
         logger.exception('Could not queue push alerts')
+
+
+def still_to_pick(pool, participant):
+    """Push text for someone who has open fights (added tonight) without a pick, else ''."""
+    if pool.status != 'locked':
+        return ''
+    mine = {p.match_id for p in participant.predictions}
+    n = sum(1 for m in pool.matches if m.picks_open and m.id not in mine)
+    if not n:
+        return ''
+    return 'Still to pick: 1 new fight.' if n == 1 else f'Still to pick: {n} new fights.'
 
 
 def _ordinal(n):
@@ -1478,7 +1489,7 @@ def submit_card(pool_id):
         verb = 'saved' if first else 'updated'
         notify_pool(pool, f'{me.display_name} {verb} their picks',
                     f'{n} of {total} fights picked. ' + ('Have you saved yours?' if first else 'Picks stay hidden until each walkout.'),
-                    skip_participant_id=me.id)
+                    skip_participant_id=me.id, anchor=f'#p{me.id}')
     stats = card_stats(pool, me)
     stats['ok'] = True
     return jsonify(stats)
@@ -1523,6 +1534,8 @@ def join_pool(pool_id):
         if pool.creator_participant_id == 0 and session.get(f'creator_{pool_id}'):
             pool.creator_participant_id = participant.id
             db.session.commit()
+        notify_pool(pool, f'{name} joined {pool.name}',
+                    'Picks open.' if pool.status == 'open' else '', skip_participant_id=participant.id)
         flash(f'Welcome, {name}! Make your predictions below.', 'success')
         return redirect(url_for('pool_view', pool_id=pool_id))
 
@@ -2441,6 +2454,10 @@ def reopen_pool(pool_id):
             pool.auto_lock = 0   # the planned time has passed: stay open until locked by hand
     db.session.commit()
     if pool.status == 'open':
+        me = current_participant(pool_id)
+        notify_pool(pool, f'{pool.name}: picks are open again',
+                    'You can change your picks for fights that have not walked out yet.',
+                    skip_participant_id=me.id if me else None)
         flash('Pool reopened. Picks can be changed again.', 'success')
     else:
         flash('Pool reopened for results.', 'success')
@@ -2510,7 +2527,8 @@ def reveal_match(pool_id, match_id):
         me = current_participant(pool_id)
         notify_pool(pool, f'Walkout: {match.participant_a} vs {match.participant_b}',
                     'Picks are unlocked. See who has who.',
-                    skip_participant_id=me.id if me else None, anchor=f'#fight-{match.id}')
+                    skip_participant_id=me.id if me else None, anchor=f'#fight-{match.id}',
+                    per_participant=lambda p: still_to_pick(pool, p))
     return redirect(url_for('pool_view', pool_id=pool_id) + f'#fight-{match.id}')
 
 
@@ -2578,7 +2596,7 @@ def _notify_result(pool, match):
         pred = preds.get(participant.id)
         pts = pred.points() if pred else 0
         gain = f'+{pts:.1f} for you.' if pts > 0 else 'No points for you.'
-        return f"{gain} You are {_ordinal(rank.get(f'p{participant.id}', 0))}."
+        return f"{gain} You are {_ordinal(rank.get(f'p{participant.id}', 0))}. {still_to_pick(pool, participant)}".strip()
 
     me = current_participant(pool.id)
     notify_pool(pool, title, '', skip_participant_id=me.id if me else None,
