@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}Admin — Prediction Pool{% endblock %}
+{% block header %}{{ 'Create Admin' if setup else 'Admin' }}{% endblock %}
+{% block subheader %}{{ 'Choose your user name and password' if setup else 'Sign in to manage the app' }}{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-top: 1.5rem;">
+    <form method="post">
+        {% if setup %}<input type="hidden" name="code" value="{{ code }}">{% else %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+        <label for="username">User name</label>
+        <input type="text" name="username" id="username" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false">
+
+        <label for="password">Password</label>
+        <input type="password" name="password" id="password" required {% if setup %}minlength="10" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %}>
+        {% if setup %}
+        <label for="password2">Password again</label>
+        <input type="password" name="password2" id="password2" required minlength="10" autocomplete="new-password">
+        <small class="muted">At least 10 characters. Let your phone suggest and save one.</small>
+        {% endif %}
+
+        <button type="submit" class="btn btn-primary btn-full mt-2">{{ 'Create admin account' if setup else 'Sign In' }}</button>
+    </form>
+</div>
+{% endblock %}
