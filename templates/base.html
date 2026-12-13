@@ -1811,6 +1811,18 @@
             background: var(--bg-surface); border: 1px solid var(--border-light); color: var(--text);
             font-family: var(--font-condensed); font-weight: 700; font-size: 0.82rem; letter-spacing: 0.08em; text-transform: uppercase;
         }
+        .call-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.4rem; }
+        .call-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .call-chip { flex-direction: column; gap: 0; min-height: 62px; padding: 0.3rem 0.2rem; letter-spacing: 0.04em; }
+        .call-chip .call-pts { font-family: var(--font-impact); font-weight: 400; font-size: 1.15rem; line-height: 1.15; letter-spacing: 0; }
+        .call-chip .call-pct { font-family: var(--font-body, inherit); font-weight: 600; font-size: 0.72rem; letter-spacing: 0; text-transform: none; color: var(--text-muted); }
+        .opt-chip.call-chip.on { background: var(--gold); border-color: var(--gold); color: #07070A; }
+        .opt-chip.call-chip.on .call-pct { color: #3B2F08; }
+        .call-hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
+        .call-note { font-size: 0.78rem; color: var(--text-muted); }
+        .rounds-pick { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.4rem; }
+        .rounds-pick button { min-height: 40px; padding: 0 0.8rem; border-radius: 10px; cursor: pointer; background: var(--bg-surface); border: 1px solid var(--border-light); color: var(--text); font: inherit; font-size: 0.85rem; font-weight: 600; }
+        .rounds-pick button[aria-pressed=true] { background: #2A2410; border-color: var(--gold); color: var(--gold); }
         .opt-chip.on, .radio-chip input:checked + span { background: #2A2410; border-color: var(--gold); color: var(--gold); }
         .round-chip, .radio-chip.round-chip span { min-width: 44px; padding: 0; border-radius: 50%; font-family: var(--font-impact); font-size: 1rem; font-weight: 400; }
         .opt-chip.round-chip.on { background: var(--gold); color: #07070A; }

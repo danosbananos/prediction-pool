@@ -230,10 +230,17 @@ class Pool(db.Model):
     bonus_pct = db.Column(db.Integer, nullable=True)    # 1 = the three bonuses are % of the pick's points, else flat points
     boost_on = db.Column(db.Integer, nullable=True)     # NULL/1 = the Boost is part of this pool, 0 = no boost
 
-    def bonus_points(self, base, method, with_round=False):
+    def bonus_points(self, base, method, with_round=False, rounds=3):
         """Bonus for calling the finish right on a pick worth `base` points (odds x multiplier)."""
-        value = self.method_bonus(method) + (self.round_bonus if (with_round and method == 'ko') else 0)
+        value = self.method_bonus(method) + (self.round_bonus_for(rounds) if (with_round and method == 'ko') else 0)
         return base * value / 100.0 if self.bonus_pct else value
+
+    def round_bonus_for(self, rounds=3):
+        """The right round is harder to call in a five-round fight, so the percentage grows with
+        the number of rounds (75% -> 125%). Flat-point pools keep one value."""
+        if self.bonus_pct and rounds and rounds > 3:
+            return int(round(self.round_bonus * rounds / 3.0))
+        return self.round_bonus
 
     def bonus_label(self, value):
         return f'+{value}%' if self.bonus_pct else f'+{value}'
@@ -326,12 +333,15 @@ class Match(db.Model):
     # Imported from a Glory card: the fight's id there, and e.g. 'Heavyweight · World title'
     glory_fight_id = db.Column(db.Integer, nullable=True)
     card_label = db.Column(db.String(120), nullable=True)
+    rounds_set = db.Column(db.Integer, nullable=True)   # 3 or 5, chosen by the manager; NULL = read from the label
 
     @property
     def rounds(self):
-        """Glory fights go 3 rounds; title fights and tournament finals go 5."""
+        """Glory fights go 3 rounds, title fights 5. A Grand Prix final is 3 unless it is also for a title."""
+        if self.rounds_set in (3, 5):
+            return self.rounds_set
         label = (self.card_label or '').lower()
-        if 'title' in label or re.search(r'(?<![-\w])final\b', label):
+        if 'title' in label or 'championship' in label:
             return 5
         return 3
 
@@ -459,7 +469,7 @@ class Prediction(db.Model):
         bonus = 0
         if self.pick_method:
             bonus = self.match.pool.bonus_points(self.match.potential_score(self.pick), self.pick_method,
-                                                 with_round=bool(self.pick_round))
+                                                 with_round=bool(self.pick_round), rounds=self.match.rounds)
         return self._total(bonus)
 
     def bonus_earned(self):
@@ -469,7 +479,7 @@ class Prediction(db.Model):
         bonus = 0
         if self.pick_method and self.pick_method == m.result_method:
             bonus = m.pool.bonus_points(m.potential_score(self.pick), m.result_method,
-                                        with_round=bool(self.pick_round and self.pick_round == m.result_round))
+                                        with_round=bool(self.pick_round and self.pick_round == m.result_round), rounds=m.rounds)
         return bonus
 
     def points(self):
@@ -1260,7 +1270,7 @@ def pool_view(pool_id):
                            bonus_dec=pool.bonus_label(pool.method_bonus('dec')),
                            bonus_ko=pool.bonus_label(pool.method_bonus('ko')),
                            bonuses_on=pool.bonuses_on, bonus_pct=bool(pool.bonus_pct),
-                           method_bonus=pool.bonus_label(max(pool.method_bonus('dec'), pool.method_bonus('ko'))),
+                           method_bonus=pool.bonus_label(max(pool.method_bonus('dec'), pool.method_bonus('ko') + pool.round_bonus)),
                            round_bonus=pool.bonus_label(pool.round_bonus), max_rounds=MAX_ROUNDS)
 
 
@@ -1863,8 +1873,16 @@ def quick_edit_match(pool_id, match_id):
             match.multiplier = min(10, max(1, int(data.get('multiplier'))))
         except (TypeError, ValueError):
             return jsonify({'ok': False, 'error': 'Multiplier is a number from 1 to 10.'}), 400
+    if 'rounds' in data:
+        if match.result:
+            return jsonify({'ok': False, 'error': 'This fight already has a result.'}), 409
+        match.rounds_set = 5 if str(data.get('rounds')) == '5' else 3
+        for p in match.predictions:
+            if p.pick_round and p.pick_round > match.rounds_set:
+                p.pick_round = None
     db.session.commit()
-    return jsonify({'ok': True, 'odds_a': match.odds_a, 'odds_b': match.odds_b, 'multiplier': match.multiplier})
+    return jsonify({'ok': True, 'odds_a': match.odds_a, 'odds_b': match.odds_b, 'multiplier': match.multiplier,
+                    'rounds': match.rounds})
 
 
 @app.route('/pool/<pool_id>/match/<int:match_id>/delete', methods=['POST'])
@@ -3973,6 +3991,7 @@ with app.app_context():
         db.session.rollback()
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
+    _ensure_column('match', 'rounds_set', 'INTEGER')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')
     _ensure_column('match', 'starts_at', 'VARCHAR(40)')
     _ensure_column('participant', 'failed_pins', 'INTEGER DEFAULT 0')
