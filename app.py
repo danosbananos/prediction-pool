@@ -381,6 +381,10 @@ class Match(db.Model):
     fighter_a_ref = db.relationship('Fighter', foreign_keys='Match.fighter_a_id')
     fighter_b_ref = db.relationship('Fighter', foreign_keys='Match.fighter_b_id')
 
+    @property
+    def odds_estimated(self):
+        return (self.odds_source or '').startswith('Estimate')
+
     def effective_odds_a(self):
         """Return odds for fighter A, defaulting to 1.0 if not set."""
         return self.odds_a if self.odds_a else 1.0
@@ -1830,7 +1834,7 @@ def add_match(pool_id):
 
 
 MANAGER_ONLY_ENDPOINTS = {
-    'add_match', 'delete_match', 'edit_match', 'quick_edit_match', 'update_fighter_data',
+    'add_match', 'delete_match', 'edit_match', 'quick_edit_match', 'estimate_odds', 'update_fighter_data',
     'refetch_fighter_data_route', 'fetch_all_fighter_data', 'update_odds', 'refetch_odds',
     'upload_csv', 'edit_pool', 'set_auto_lock',
 }
@@ -1883,6 +1887,98 @@ def quick_edit_match(pool_id, match_id):
     db.session.commit()
     return jsonify({'ok': True, 'odds_a': match.odds_a, 'odds_b': match.odds_b, 'multiplier': match.multiplier,
                     'rounds': match.rounds})
+
+
+# --- Estimated odds, for fights no bookmaker lists (a semi-final added during the night) ---
+ESTIMATE_MARGIN = 1.06   # bookmakers keep about 6%
+
+
+def _logit(p):
+    p = min(0.97, max(0.03, p))
+    return math.log(p / (1 - p))
+
+
+def _odds_strength(name, skip_id):
+    """How the bookmakers rated this fighter in earlier fights (any pool): the average of the
+    log-odds of their fair win chance, a little higher for fights they went on to win."""
+    key = (name or '').strip().lower()
+    if not key:
+        return None, []
+    rows = (Match.query.filter(Match.id != skip_id, Match.odds_a.isnot(None), Match.odds_b.isnot(None),
+                               db.or_(db.func.lower(Match.participant_a) == key, db.func.lower(Match.participant_b) == key))
+            .order_by(Match.id.desc()).limit(12).all())
+    seen, values, used = set(), [], []
+    for m in rows:
+        if m.odds_estimated or not (m.odds_a > 1 and m.odds_b > 1):
+            continue
+        side = 'a' if (m.participant_a or '').strip().lower() == key else 'b'
+        mine, other = (m.odds_a, m.odds_b) if side == 'a' else (m.odds_b, m.odds_a)
+        opponent = ((m.participant_b if side == 'a' else m.participant_a) or '').strip().lower()
+        if (opponent, mine, other) in seen:      # the same fight in another pool
+            continue
+        seen.add((opponent, mine, other))
+        value = _logit((1 / mine) / (1 / mine + 1 / other))
+        if m.result == side:
+            value += 0.15
+        elif m.result in ('a', 'b'):
+            value -= 0.15
+        values.append(value)
+        used.append(mine)
+        if len(values) == 4:
+            break
+    return (sum(values) / len(values) if values else None), used
+
+
+def _record_strength(record):
+    found = re.match(r'\s*(\d+)\s*-\s*(\d+)', record or '')
+    if not found:
+        return None
+    wins, losses = int(found.group(1)), int(found.group(2))
+    if wins + losses < 3:
+        return None
+    return _logit((wins + 3) / (wins + losses + 6))
+
+
+def estimate_match_odds(match):
+    """(odds_a, odds_b, basis) or None when there is nothing to go on."""
+    oa, _ = _odds_strength(match.participant_a, match.id)
+    ob, _ = _odds_strength(match.participant_b, match.id)
+    ra, rb = _record_strength(match.fighter_a_record), _record_strength(match.fighter_b_record)
+    if oa is not None and ob is not None:
+        # Old prices overstate the gap: whoever got this far beat someone, so pull it towards even.
+        # 0.45 reproduces the hand-made estimates of Collision 10 (semi-finals and final).
+        diff, basis = 0.45 * (oa - ob), 'earlier odds'
+        if ra is not None and rb is not None:
+            diff = 0.75 * diff + 0.25 * (ra - rb)
+    elif ra is not None and rb is not None:
+        diff, basis = 0.8 * (ra - rb), 'records'
+    else:
+        return None
+    p = 1 / (1 + math.exp(-diff))
+
+    def price(chance):
+        return min(9.0, max(1.05, round(1 / (chance * ESTIMATE_MARGIN) * 20) / 20))
+    return price(p), price(1 - p), basis
+
+
+@app.route('/pool/<pool_id>/match/<int:match_id>/estimate', methods=['POST'])
+def estimate_odds(pool_id, match_id):
+    """The manager asks for estimated odds on a fight that has none. Never automatic."""
+    match = db.session.get(Match, match_id)
+    if not match or match.pool_id != pool_id:
+        return jsonify({'ok': False, 'error': 'Unknown fight.'}), 404
+    if match.result:
+        return jsonify({'ok': False, 'error': 'This fight already has a result.'}), 409
+    if (match.odds_a or match.odds_b) and not match.odds_estimated:
+        return jsonify({'ok': False, 'error': 'This fight already has odds. Clear them first.'}), 409
+    found = estimate_match_odds(match)
+    if not found:
+        return jsonify({'ok': False, 'error': 'Nothing to go on: no earlier odds or records for both fighters.'}), 422
+    match.odds_a, match.odds_b, basis = found
+    match.odds_source = f'Estimate: {basis}'
+    match.odds_fetched_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({'ok': True, 'odds_a': match.odds_a, 'odds_b': match.odds_b, 'basis': basis})
 
 
 @app.route('/pool/<pool_id>/match/<int:match_id>/delete', methods=['POST'])

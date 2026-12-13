@@ -35,7 +35,7 @@
         {% if img %}<img src="{{ img|thumb }}" alt="" class="corner-photo" loading="lazy" onerror="this.remove()">{% endif %}
         <span class="corner-name">{{ name }}</span>
         <span class="corner-meta">{{ flag or '' }} {{ record or '' }}</span>
-        {% if odds %}<span class="corner-odds">{{ '%.2f'|format(odds) }}</span>{% endif %}
+        {% if odds %}<span class="corner-odds">{% if match.odds_estimated %}<span class="est-mark" aria-label="estimated">≈</span>{% endif %}{{ '%.2f'|format(odds) }}</span>{% endif %}
         <span class="stamp">{% if match.result == side %}Winner{% else %}Your pick{% endif %}</span>
     {% if interactive %}</button>{% else %}</div>{% endif %}
 {% endmacro %}
@@ -338,6 +338,7 @@
         {% if is_next %}<span class="chip chip-live chip-xs"><span class="live-dot"></span>Up next</span>{% endif %}
         {% if match.result %}<span class="chip chip-final chip-xs">Final</span>{% endif %}
         {% if boost_on and my_pred and my_pred.boost and pool.status != 'open' %}<span class="chip chip-boost chip-xs">Your boost ×{{ boost_factor }}</span>{% endif %}
+        {% if match.odds_estimated %}<span class="chip chip-xs chip-est">Odds estimated</span>{% endif %}
         {% if match.multiplier and match.multiplier > 1 %}<span class="mult">×{{ match.multiplier }}</span>{% endif %}
         {% if live and not is_next %}<button type="button" class="mini-close" aria-label="Show less of this fight"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>{% endif %}
     </header>
@@ -591,7 +592,11 @@
                 <button type="button" data-step="1" aria-label="Raise multiplier">+</button>
             </div>
         </div>
-        {% if not match.result %}<div class="rounds-pick" role="group" aria-label="Number of rounds">
+        {% if not match.result %}<div class="est-row"{% if match.odds_a and match.odds_b and not match.odds_estimated %} hidden{% endif %}>
+            <button type="button" class="est-btn">{% if match.odds_estimated %}Estimate again{% else %}Estimate odds{% endif %}</button>
+            <span class="est-note">{% if match.odds_estimated %}Estimated from {{ match.odds_source.split(': ')[-1] }}. Type real odds over them when a bookmaker lists the fight.{% else %}No bookmaker odds? Let the app estimate them from the fighters' earlier odds or records.{% endif %}</span>
+        </div>
+        <div class="rounds-pick" role="group" aria-label="Number of rounds">
             <span class="kicker muted">Rounds</span>
             <button type="button" data-rounds="3" aria-pressed="{{ 'true' if match.rounds == 3 else 'false' }}">3</button>
             <button type="button" data-rounds="5" aria-pressed="{{ 'true' if match.rounds == 5 else 'false' }}">5 · title fight</button>
@@ -875,9 +880,27 @@ document.querySelectorAll('.quick-row').forEach(function(row) {
             toast(err.message, 'error');
         });
     }
+    var estRow = row.querySelector('.est-row'), estBtn = row.querySelector('.est-btn');
+    function oddsFilled() { var a = row.querySelector('[data-field=odds_a]').value.trim(), b = row.querySelector('[data-field=odds_b]').value.trim(); return a && b; }
     row.querySelectorAll('input[type=text]').forEach(function(input) {
         var last = input.value;
-        input.addEventListener('change', function() { if (input.value !== last) { last = input.value; save(input.dataset.field, input.value, input); } });
+        input.addEventListener('change', function() {
+            if (input.value !== last) { last = input.value; save(input.dataset.field, input.value, input); }
+            if (estRow) { estRow.hidden = !!oddsFilled(); estBtn.textContent = 'Estimate odds'; estRow.querySelector('.est-note').textContent = 'Typed odds count as real odds.'; }
+        });
+    });
+    if (estBtn) estBtn.addEventListener('click', function() {
+        estBtn.disabled = true; note.textContent = 'Estimating…'; note.className = 'quick-saved';
+        fetch('/pool/' + POOL_ID + '/match/' + row.dataset.quick + '/estimate', { method: 'POST' })
+        .then(function(r) { return r.json().then(function(j) { if (!r.ok || !j.ok) throw new Error(j.error || 'Could not estimate.'); return j; }); })
+        .then(function(j) {
+            row.querySelector('[data-field=odds_a]').value = j.odds_a.toFixed(2);
+            row.querySelector('[data-field=odds_b]').value = j.odds_b.toFixed(2);
+            estBtn.textContent = 'Estimate again';
+            estRow.querySelector('.est-note').textContent = 'Estimated from ' + j.basis + '. Type real odds over them when a bookmaker lists the fight.';
+            note.textContent = 'Estimated'; note.className = 'quick-saved ok';
+        }).catch(function(err) { note.textContent = ''; toast(err.message, 'error'); })
+        .then(function() { estBtn.disabled = false; });
     });
     row.querySelectorAll('[data-step]').forEach(function(btn) {
         btn.addEventListener('click', function() {
