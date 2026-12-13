@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import io
@@ -1217,13 +1218,36 @@ def pool_view(pool_id):
     winners = [r for r in standings if r['rank'] == 1 and not r['is_bookies']] or \
               [r for r in standings if not r['is_bookies']][:1]
 
+    # End of the night for everyone who did not win: the 'knocked down, not out' moment
+    ko = crown = None
+    humans = [r for r in standings if not r['is_bookies']]
+    if pool.status == 'finished' and me and len(humans) > 1 and pool.matches:
+        mine = next((r for r in humans if r['is_me']), None)
+        my_rank = 1 + sum(1 for r in humans if mine and r['score'] > mine['score'])
+        if mine and my_rank == 1:
+            recap = night_recap(pool, me)
+            title = ' & '.join(w['name'] for w in winners).upper()
+            crown = {'title': title, 'size': int(min(96, 340 / (0.56 * max(len(title), 1)))),
+                     'score': mine['score'], 'correct': recap['correct'], 'total': len(pool.matches),
+                     'rows': [dict(r, rank=1 + sum(1 for o in humans if o['score'] > r['score'])) for r in humans[:4]]
+                             + [r for r in standings if r['is_bookies']],
+                     'bits': _confetti(46)}
+        if mine and my_rank > 1:
+            recap = night_recap(pool, me)
+            ko = {'rank': my_rank, 'ordinal': _ordinal(my_rank).upper(), 'score': mine['score'],
+                  'correct': recap['correct'], 'total': len(pool.matches), 'marks': recap['marks'],
+                  'best': recap['best'],
+                  # People first with their place among people (as the big ordinal), the Bookies last
+                  'rows': [dict(r, rank=1 + sum(1 for o in humans if o['score'] > r['score'])) for r in humans[:5]]
+                          + [r for r in standings if r['is_bookies']]}
+
     return render_template('pool.html',
                            pool=pool, me=me, standings=standings, colors=colors,
                            my_preds=my_preds, picks=picks,
                            stats=card_stats(pool, me) if me else None,
                            has_bookies=has_bookies,
                            results_done=results_done, next_match=next_match,
-                           winners=winners,
+                           winners=winners, ko=ko, crown=crown,
                            is_manager=is_pool_manager(pool, me),
                            manager_name=pool_manager_name(pool),
                            can_result=can_enter_results(pool, me),
@@ -1273,6 +1297,54 @@ def build_standings(pool, me=None):
     return rows, colors, has_bookies
 
 
+def _confetti(n):
+    """Fixed confetti pieces for the winner's moment (same on every visit)."""
+    cols = ['#F5C542', '#F5C542', '#E3263A', '#2B6BFF', '#F2F0F7']
+    bits = []
+    for i in range(n):
+        f = (math.sin(i * 12.9898) * 43758.5453) % 1
+        g = (math.sin(i * 78.233) * 12345.678) % 1
+        bits.append({'x': round(f * 100), 'w': 6 + round(g * 6), 'h': 10 + round(f * 8), 'c': cols[i % 5],
+                     'r': round((g - .5) * 900), 'd': f'{2.2 + g * 2:.2f}', 't': f'{2.25 + f * 1.4:.2f}'})
+    return bits
+
+
+def night_recap(pool, me):
+    """My night in one dict: marks per fight, number correct, best call and biggest miss."""
+    preds = {p.match_id: p for p in me.predictions}
+    marks = []  # one per fight, in card order: 'boost' / 'right' / 'wrong' / 'none'
+    correct = 0
+    best = None
+    miss = None
+    for m in pool.matches:
+        pred = preds.get(m.id)
+        if not pred:
+            marks.append('none')
+            continue
+        pts = pred.points()
+        if pts > 0:
+            correct += 1
+            marks.append('boost' if pred.boost else 'right')
+            if best is None or pts > best['points']:
+                best = {'points': pts, 'match': m, 'winner': m.participant_a if pred.pick == 'a' else m.participant_b,
+                        'loser': m.participant_b if pred.pick == 'a' else m.participant_a,
+                        'boost': bool(pred.boost), 'bonus': pred.bonus_earned(), 'result_text': m.result_text,
+                        'underdog': bool(m.favourite and pred.pick != m.favourite),
+                        'odds': m.odds_a if pred.pick == 'a' else m.odds_b}
+        else:
+            marks.append('wrong')
+            lost = pred.max_points()
+            if m.result != 'draw' and (miss is None or lost > miss['points']):
+                miss = {'points': lost, 'pick': m.participant_a if pred.pick == 'a' else m.participant_b,
+                        'winner': m.participant_a if m.result == 'a' else m.participant_b,
+                        'boost': bool(pred.boost)}
+
+    if best:
+        m = best['match']
+        best['alone'] = len(pool.participants) > 1 and sum(1 for p in m.predictions if p.pick == m.result) == 1
+    return {'marks': marks, 'correct': correct, 'best': best, 'miss': miss, 'preds': preds}
+
+
 @app.route('/pool/<pool_id>/wrapped')
 def wrapped(pool_id):
     """Fight Night Wrapped: a personal recap once every fight has a result."""
@@ -1291,33 +1363,8 @@ def wrapped(pool_id):
     human_rank = 1 + sum(1 for r in humans if r['score'] > mine['score'])
     bookies = next((r for r in standings if r['is_bookies']), None)
 
-    preds = {p.match_id: p for p in me.predictions}
-    marks = []  # one per fight, in card order: 'boost' / 'right' / 'wrong' / 'none'
-    correct = 0
-    best = None
-    miss = None
-    for m in pool.matches:
-        pred = preds.get(m.id)
-        if not pred:
-            marks.append('none')
-            continue
-        pts = pred.points()
-        if pts > 0:
-            correct += 1
-            marks.append('boost' if pred.boost else 'right')
-            if best is None or pts > best['points']:
-                best = {'points': pts, 'winner': m.participant_a if pred.pick == 'a' else m.participant_b,
-                        'loser': m.participant_b if pred.pick == 'a' else m.participant_a,
-                        'boost': bool(pred.boost), 'bonus': pred.bonus_earned(), 'result_text': m.result_text,
-                        'underdog': bool(m.favourite and pred.pick != m.favourite),
-                        'odds': m.odds_a if pred.pick == 'a' else m.odds_b}
-        else:
-            marks.append('wrong')
-            lost = pred.max_points()
-            if m.result != 'draw' and (miss is None or lost > miss['points']):
-                miss = {'points': lost, 'pick': m.participant_a if pred.pick == 'a' else m.participant_b,
-                        'winner': m.participant_a if m.result == 'a' else m.participant_b,
-                        'boost': bool(pred.boost)}
+    recap = night_recap(pool, me)
+    marks, correct, best, miss, preds = recap['marks'], recap['correct'], recap['best'], recap['miss'], recap['preds']
 
     # The result the pool saw coming the least
     upset = None

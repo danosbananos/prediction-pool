@@ -90,6 +90,98 @@
     <div class="winner-kicker">Winner{{ 's' if winners|length > 1 else '' }} of the night</div>
     <h2>{% for w in winners %}{{ w.name }}{% if not loop.last %} &amp; {% endif %}{% endfor %}</h2>
     <p>{{ winners[0].score }} pts</p>
+    {% if ko or crown %}<button type="button" class="ko-again" data-ko-open>Replay the end of my night</button>{% endif %}
+</div>
+{% endif %}
+
+{# ---- The winner: crown + belt (design: Winnaar A+) ---- #}
+{% if crown %}
+<div class="cr" id="crown-moment" data-moment hidden data-key="cr-{{ pool.id }}-{{ me.id }}" data-skip="4600" role="dialog" aria-modal="true" aria-label="Prediction Pool Champion">
+    <div class="cr-spot"></div>
+    <div class="cr-stage">
+        <div class="ko-top" style="margin: 0">
+            <div class="ko-logo"><span class="r">P</span><span class="g">/</span><span class="b">P</span></div>
+            <div class="ko-kick">{{ pool.name }} · Final</div>
+        </div>
+        <div class="cr-kick">PREDICTION POOL CHAMPION</div>
+        <div class="cr-hero">
+            <div class="cr-crown"><svg viewBox="0 0 120 84" width="150" height="105" aria-hidden="true"><path d="M16 60 L6 16 L36 40 L60 6 L84 40 L114 16 L104 60 Z" fill="#F5C542" stroke="#9C7414" stroke-width="2.5" stroke-linejoin="round"/><rect x="14" y="60" width="92" height="16" rx="3" fill="#E0AE2C" stroke="#9C7414" stroke-width="2.5"/><circle cx="60" cy="7" r="6" fill="#E3263A"/><circle cx="6" cy="16" r="5" fill="#2B6BFF"/><circle cx="114" cy="16" r="5" fill="#2B6BFF"/><circle cx="38" cy="68" r="4" fill="#E3263A"/><circle cx="60" cy="68" r="4" fill="#2B6BFF"/><circle cx="82" cy="68" r="4" fill="#E3263A"/></svg></div>
+            <div class="cr-ring"></div>
+            <div class="cr-name" style="font-size: {{ crown.size }}px; top: {{ 106 + (96 - crown.size) // 2 }}px">{{ crown.title }}</div>
+        </div>
+        <div class="cr-belt" aria-hidden="true">
+            <div class="cr-strap l"></div><div class="cr-strap r"></div>
+            <div class="cr-plate"><div><div class="cr-medal"><span style="color: #E3263A">P</span><span style="color: #F5C542">/</span><span style="color: #2B6BFF">P</span></div><span class="cr-shine"></span></div></div>
+        </div>
+        <div class="cr-pts">{{ '%.1f'|format(crown.score) }} PTS · {{ crown.correct }} OF {{ crown.total }} CORRECT</div>
+        <div class="cr-list">
+            <div class="ko-kick" style="--d: 3.9s">Final standings</div>
+            {% for r in crown.rows %}
+            <div class="cr-row{% if r.is_bookies %} bookies{% elif r.rank == 1 %} first{% endif %}" style="--d: {{ '%.2f'|format(4.05 + loop.index0 * 0.15) }}s">
+                <div class="n">{% if not r.is_bookies %}{{ r.rank }}{% endif %}</div>
+                {% if r.rank == 1 and not r.is_bookies %}<svg viewBox="0 0 120 84" width="26" height="18" aria-hidden="true"><path d="M16 60 L6 16 L36 40 L60 6 L84 40 L114 16 L104 60 Z" fill="#F5C542"/><rect x="14" y="60" width="92" height="16" rx="3" fill="#F5C542"/></svg>{% endif %}
+                <div class="nm">{% if r.is_bookies %}The Bookies (always the favourite){% else %}{{ r.name }}{% endif %}</div>
+                <div class="sc">{{ '%.1f'|format(r.score) }}</div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="cr-actions">
+            <button type="button" class="cr-go" data-ko-close>BACK TO THE POOL</button>
+            {% if pool.all_results_entered %}<a class="ko-link" href="{{ url_for('wrapped', pool_id=pool.id) }}">OPEN MY WRAPPED</a>{% endif %}
+        </div>
+    </div>
+    <div class="cr-flash"></div>
+    {% for b in crown.bits %}<i class="cr-bit" style="left: {{ b.x }}%; width: {{ b.w }}px; height: {{ b.h }}px; background: {{ b.c }}; --r: {{ b.r }}deg; --fd: {{ b.d }}s; --ft: {{ b.t }}s"></i>{% endfor %}
+</div>
+{% endif %}
+
+{# ---- Not the winner: the screen collapses (design: Verliezer A) ---- #}
+{% if ko %}
+{% set rots = [18, -14, 9, -20, 14, -9] %}
+<div class="ko" id="ko-moment" data-moment data-skip="3400" hidden data-key="ko-{{ pool.id }}-{{ me.id }}" role="dialog" aria-modal="true" aria-label="Final standings">
+    <div class="ko-reveal">
+        <div class="ko-rank" aria-hidden="true">{{ ko.ordinal }}</div>
+        <div class="ko-title">KNOCKED DOWN.<br>NOT OUT.</div>
+        <div class="ko-line">{{ '%.1f'|format(ko.score) }} pts · {{ ko.correct }} of {{ ko.total }} correct · {% for w in winners %}{{ w.name }}{% if not loop.last %} &amp; {% endif %}{% endfor %} took the crown</div>
+        {% if ko.best %}
+        <div class="ko-best">
+            <div class="ko-kick">Still, your best call</div>
+            <div class="ko-best-row">{% set bm = ko.best.match %}<span>{{ ko.best.winner }}{% if bm.result_method == 'ko' %} by KO{% if bm.result_round %}, round {{ bm.result_round }}{% endif %}{% elif bm.result_method == 'dec' %} by decision{% endif %}</span><b>+{{ '%.1f'|format(ko.best.points) }}</b></div>
+            <p>{% if ko.best.alone %}Nobody else saw that one coming.{% elif ko.best.underdog %}An underdog, and you saw it coming.{% else %}Your biggest score of the night.{% endif %}</p>
+        </div>
+        {% endif %}
+        <button type="button" class="ko-go" data-ko-close>BACK TO THE POOL</button>
+        {% if pool.all_results_entered %}<a class="ko-link" href="{{ url_for('wrapped', pool_id=pool.id) }}">OPEN MY WRAPPED</a>{% endif %}
+    </div>
+    <div class="ko-dust d1"></div><div class="ko-dust d2"></div>
+    <div class="ko-cover"></div>
+    <div class="ko-screen" aria-hidden="true">
+        <div class="ko-p ko-top" style="--d: 2.35s; --r: -8deg; --x: -30px">
+            <div class="ko-logo"><span class="r">P</span><span class="g">/</span><span class="b">P</span></div>
+            <div class="ko-kick">{{ pool.name }} · Final</div>
+        </div>
+        <div class="ko-p" style="--d: 2.2s; --r: 12deg; --x: 40px">
+            <div class="ko-h">FINAL STANDINGS</div>
+            <div class="ko-sub">{{ pool.name }} · {{ ko.total }} fights · pool closed</div>
+        </div>
+        <div class="ko-p ko-me" style="--r: -22deg; --x: -60px">
+            <div><div class="ko-kick">You finished</div><div class="ko-big">{{ ko.ordinal }}</div></div>
+            <div><div class="ko-pts">{{ '%.1f'|format(ko.score) }}</div><div class="ko-sub" style="margin: 0; text-align: right">points</div></div>
+        </div>
+        {% for r in ko.rows %}
+        <div class="ko-p ko-row{% if r.is_me %} mine{% elif r.is_bookies %} bookies{% elif r.rank == 1 %} first{% endif %}" style="--d: {{ '%.2f'|format(2.05 + loop.index0 * 0.08) }}s; --r: {{ rots[loop.index0 % 6] }}deg; --x: {{ (loop.index0 % 2) * 70 - 35 }}px">
+            <div class="n">{% if not r.is_bookies %}{{ r.rank }}{% endif %}</div>
+            <div class="nm">{% if r.is_me %}You ({{ r.name }}){% else %}{{ r.name }}{% endif %}</div>
+            <div class="sc">{{ '%.1f'|format(r.score) }}</div>
+        </div>
+        {% endfor %}
+        <div class="ko-p ko-card" style="--d: 2.3s; --r: 10deg; --x: 30px">
+            <div class="ko-kick">Your {{ ko.total }} picks</div>
+            <div class="ko-marks">{% for m in ko.marks %}<i class="{{ m }}"></i>{% endfor %}</div>
+        </div>
+        <div class="ko-p ko-btn" style="--d: 2.4s; --r: -16deg; --x: -10px">OPEN MY WRAPPED</div>
+        <svg class="ko-crack" viewBox="0 0 390 844" preserveAspectRatio="none"><polyline points="230,423 205,380 248,345 196,300 236,262 188,214 226,180 172,128 214,90 180,40" fill="none" stroke="#F2F0F7" stroke-width="3" stroke-linejoin="bevel" stroke-dasharray="700" stroke-dashoffset="700" vector-effect="non-scaling-stroke"/><polyline points="230,423 268,470 240,520 290,580 255,640 300,720" fill="none" stroke="#F2F0F7" stroke-width="2" stroke-dasharray="400" stroke-dashoffset="400" vector-effect="non-scaling-stroke"/></svg>
+    </div>
 </div>
 {% endif %}
 
@@ -1444,4 +1536,40 @@ document.querySelectorAll('.admin-match-card').forEach(function(card) {
     }
 })();
 </script>
+{% if ko or crown %}
+<script>
+(function() {
+    // The end-of-night moment: plays by itself once per device, tap skips to the end
+    var ko = document.querySelector('[data-moment]');
+    if (!ko) return;
+    var started = 0;
+    function open() {
+        ko.classList.remove('go', 'end');
+        ko.hidden = false;
+        document.body.style.overflow = 'hidden';
+        // The crack starts where my own row is
+        var row = ko.querySelector('.ko-row.mine'), crack = ko.querySelector('.ko-crack');
+        if (row && crack) {
+            var box = ko.getBoundingClientRect(), r = row.getBoundingClientRect();
+            var mid = r.top + r.height / 2 - box.top;
+            crack.style.transform = 'translateY(' + (mid - 423 / 844 * box.height) + 'px)';
+        }
+        void ko.offsetWidth;
+        ko.classList.add('go');
+        started = Date.now();
+        try { localStorage.setItem(ko.dataset.key, '1'); } catch (e) {}
+    }
+    function close() { ko.hidden = true; ko.classList.remove('go', 'end'); document.body.style.overflow = ''; }
+    ko.addEventListener('click', function(e) {
+        if (!ko.classList.contains('end') && Date.now() - started < +ko.dataset.skip) { e.preventDefault(); ko.classList.add('end'); return; }
+        if (e.target.closest('[data-ko-close]')) close();
+    });
+    document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && !ko.hidden) close(); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ko-open]'), function(b) { b.addEventListener('click', open); });
+    var seen = false;
+    try { seen = localStorage.getItem(ko.dataset.key) === '1'; } catch (e) {}
+    if (!seen) open();
+})();
+</script>
+{% endif %}
 {% endblock %}
