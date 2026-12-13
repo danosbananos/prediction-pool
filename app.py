@@ -188,7 +188,9 @@ BOOST_FACTOR = 2  # the Boost: doubles one pick per player
 METHOD_BONUS = 2  # classic bonus (pools made before per-pool bonuses): right method, KO/TKO or decision
 ROUND_BONUS = 3   # classic bonus: right KO round
 # Finish bonuses for new pools: (decision, KO/TKO, right KO round). Old pools keep NULL = classic 2/2/3.
-NEW_POOL_BONUS = (2, 2, 3)
+# Since 13 Dec 2026 new pools use percentages of the pick's own points (odds x multiplier),
+# so the bonus grows with the odds: decision +50%, KO/TKO +100%, right KO round another +100%.
+NEW_POOL_BONUS = (50, 100, 100)
 MAX_ROUNDS = 5
 METHOD_LABELS = {'ko': 'KO/TKO', 'dec': 'Decision'}
 
@@ -223,7 +225,16 @@ class Pool(db.Model):
     bonus_dec = db.Column(db.Integer, nullable=True)    # finish bonuses; NULL = classic METHOD_BONUS / ROUND_BONUS
     bonus_ko = db.Column(db.Integer, nullable=True)
     bonus_round = db.Column(db.Integer, nullable=True)
+    bonus_pct = db.Column(db.Integer, nullable=True)    # 1 = the three bonuses are % of the pick's points, else flat points
     boost_on = db.Column(db.Integer, nullable=True)     # NULL/1 = the Boost is part of this pool, 0 = no boost
+
+    def bonus_points(self, base, method, with_round=False):
+        """Bonus for calling the finish right on a pick worth `base` points (odds x multiplier)."""
+        value = self.method_bonus(method) + (self.round_bonus if (with_round and method == 'ko') else 0)
+        return base * value / 100.0 if self.bonus_pct else value
+
+    def bonus_label(self, value):
+        return f'+{value}%' if self.bonus_pct else f'+{value}'
 
     def method_bonus(self, method):
         if method == 'dec':
@@ -443,12 +454,10 @@ class Prediction(db.Model):
 
     def max_points(self):
         """Points if everything on this pick comes true."""
-        pool = self.match.pool
         bonus = 0
         if self.pick_method:
-            bonus += pool.method_bonus(self.pick_method)
-            if self.pick_method == 'ko' and self.pick_round:
-                bonus += pool.round_bonus
+            bonus = self.match.pool.bonus_points(self.match.potential_score(self.pick), self.pick_method,
+                                                 with_round=bool(self.pick_round))
         return self._total(bonus)
 
     def bonus_earned(self):
@@ -457,9 +466,8 @@ class Prediction(db.Model):
             return 0
         bonus = 0
         if self.pick_method and self.pick_method == m.result_method:
-            bonus += m.pool.method_bonus(m.result_method)
-            if m.result_method == 'ko' and self.pick_round and self.pick_round == m.result_round:
-                bonus += m.pool.round_bonus
+            bonus = m.pool.bonus_points(m.potential_score(self.pick), m.result_method,
+                                        with_round=bool(self.pick_round and self.pick_round == m.result_round))
         return bonus
 
     def points(self):
@@ -966,12 +974,14 @@ def _lock_text(p, me):
 
 def bookies_score(pool):
     """Score of 'The Bookies': a ghost player who always picks the favourite to win by decision."""
-    return round(sum(m.potential_score(m.favourite) + (pool.method_bonus('dec') if m.result_method == 'dec' else 0)
+    return round(sum(m.potential_score(m.favourite) + (pool.bonus_points(m.potential_score(m.favourite), 'dec')
+                                                       if m.result_method == 'dec' else 0)
                      for m in pool.matches if m.favourite and m.result == m.favourite), 1)
 
 
 def bookies_max(pool):
-    return round(sum(m.potential_score(m.favourite) + pool.method_bonus('dec') for m in pool.matches if m.favourite), 1)
+    return round(sum(m.potential_score(m.favourite) + pool.bonus_points(m.potential_score(m.favourite), 'dec')
+                     for m in pool.matches if m.favourite), 1)
 
 
 def card_stats(pool, participant):
@@ -1008,7 +1018,7 @@ def card_stats(pool, participant):
 def pool_state_version(pool):
     """Cheap fingerprint of everything that should make open pages refresh."""
     parts = [pool.status, pool.name, str(len(pool.participants)), pool.lock_time_iso, pool.results_by or 'all',
-             f'{pool.bonus_dec}{pool.bonus_ko}{pool.bonus_round}{pool.boost_on}']
+             f'{pool.bonus_dec}{pool.bonus_ko}{pool.bonus_round}{pool.bonus_pct}{pool.boost_on}']
     parts += [f'{p.id}:{p.submitted_sig or ""}' for p in sorted(pool.participants, key=lambda p: p.id)]
     for m in pool.matches:
         parts.append(f"{m.id}:{m.result or '-'}:{m.result_method or '-'}:{m.result_round or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
@@ -1155,7 +1165,7 @@ def create_pool():
         flash('Please enter a pool name.', 'error')
         return redirect(url_for('home'))
     pool = Pool(name=name[:200], creator_participant_id=0,  # 0 = creator has not joined yet
-                bonus_dec=NEW_POOL_BONUS[0], bonus_ko=NEW_POOL_BONUS[1], bonus_round=NEW_POOL_BONUS[2], boost_on=1)
+                bonus_dec=NEW_POOL_BONUS[0], bonus_ko=NEW_POOL_BONUS[1], bonus_round=NEW_POOL_BONUS[2], bonus_pct=1, boost_on=1)
     if event:
         _link_pool_to_event(pool, event)
     db.session.add(pool)
@@ -1222,10 +1232,11 @@ def pool_view(pool_id):
                            odds_api=bool(os.environ.get('ODDS_API_KEY')),
                            has_season=bool(pool.status != 'open' and season_pool_ids(pool)),
                            boost_factor=BOOST_FACTOR, boost_on=pool.boost_enabled,
-                           bonus_dec=pool.method_bonus('dec'), bonus_ko=pool.method_bonus('ko'),
-                           bonuses_on=pool.bonuses_on,
-                           method_bonus=max(pool.method_bonus('dec'), pool.method_bonus('ko')),
-                           round_bonus=pool.round_bonus, max_rounds=MAX_ROUNDS)
+                           bonus_dec=pool.bonus_label(pool.method_bonus('dec')),
+                           bonus_ko=pool.bonus_label(pool.method_bonus('ko')),
+                           bonuses_on=pool.bonuses_on, bonus_pct=bool(pool.bonus_pct),
+                           method_bonus=pool.bonus_label(max(pool.method_bonus('dec'), pool.method_bonus('ko'))),
+                           round_bonus=pool.bonus_label(pool.round_bonus), max_rounds=MAX_ROUNDS)
 
 
 def build_standings(pool, me=None):
@@ -2715,6 +2726,7 @@ def edit_pool(pool_id):
         if 'bonuses' in data:
             on = bool(data.get('bonuses'))
             pool.bonus_dec, pool.bonus_ko, pool.bonus_round = NEW_POOL_BONUS if on else (0, 0, 0)
+            pool.bonus_pct = 1
             if not on:
                 for m in pool.matches:
                     for pr in m.predictions:
@@ -3899,6 +3911,7 @@ with app.app_context():
     _ensure_column('participant', 'submitted_sig', 'VARCHAR(16)')
     _ensure_column('pool', 'lock_at', 'VARCHAR(40)')
     _ensure_column('pool', 'results_by', 'VARCHAR(10)')
+    _ensure_column('pool', 'bonus_pct', 'INTEGER')
     _ensure_column('pool', 'bonus_dec', 'INTEGER')
     _ensure_column('pool', 'bonus_ko', 'INTEGER')
     _ensure_column('pool', 'bonus_round', 'INTEGER')
