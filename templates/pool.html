@@ -135,10 +135,10 @@
         <span>max <strong class="gold" id="stat-max">{{ '%.1f'|format(stats.max_points) }}</strong> pts</span>
         {% if has_bookies %}<span>Bookies <strong id="stat-bookies">{{ '%.1f'|format(stats.bookies_max) }}</strong></span>{% endif %}
         <span class="save-state" id="save-state" aria-live="polite"></span>
-        <span class="mycard-boost" id="boost-status" data-on="{{ 'true' if stats.boost_match_id else 'false' }}" title="Lock of the Night">
+        {% if boost_on %}<span class="mycard-boost" id="boost-status" data-on="{{ 'true' if stats.boost_match_id else 'false' }}" title="Boost ×{{ boost_factor }}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
-            <span id="boost-status-text" class="sr-only">{% if stats.boost_match_id %}Lock of the Night is set. It doubles that pick.{% else %}Lock of the Night not used yet. Boost one pick to double it.{% endif %}</span>
-        </span>
+            <span id="boost-status-text" class="sr-only">{% if stats.boost_match_id %}Boost is set. It doubles that pick.{% else %}Boost not used yet. Boost one pick to double it.{% endif %}</span>
+        </span>{% endif %}
     </div>
     <button type="button" class="calls-open" id="calls-open" hidden></button>
     <div class="submit-row" id="submit-row" data-saved="{{ 'true' if stats.saved else 'false' }}" data-ever="{{ 'true' if stats.ever_saved else 'false' }}">
@@ -193,8 +193,8 @@
     <summary>How scoring works</summary>
     <ul>
         <li><strong>Pick the winner:</strong> you score the odds × the fight's multiplier.</li>
-        <li><strong>Call how it ends:</strong> +{{ method_bonus }} for KO/TKO or decision, +{{ round_bonus }} more for the right KO round.</li>
-        <li><strong>Lock of the Night:</strong> boost one pick to double everything it scores.</li>
+        {% if bonuses_on %}<li><strong>Call how it ends:</strong> {% if bonus_ko == bonus_dec %}+{{ bonus_ko }} for KO/TKO or decision{% else %}+{{ bonus_dec }} for a decision, +{{ bonus_ko }} for a KO/TKO{% endif %}, +{{ round_bonus }} more for the right KO round.</li>{% endif %}
+        {% if boost_on %}<li><strong>Boost ×{{ boost_factor }}:</strong> boost one pick to double everything it scores.</li>{% endif %}
         <li><strong>Sealed picks:</strong> nobody sees your picks until that fight walks out.</li>
     </ul>
 </details>
@@ -232,7 +232,7 @@
         {% if late_open %}<span class="chip chip-boost chip-xs">Picks open</span>{% endif %}
         {% if is_next %}<span class="chip chip-live chip-xs"><span class="live-dot"></span>Up next</span>{% endif %}
         {% if match.result %}<span class="chip chip-final chip-xs">Final</span>{% endif %}
-        {% if my_pred and my_pred.boost and pool.status != 'open' %}<span class="chip chip-boost chip-xs">Your lock ×{{ boost_factor }}</span>{% endif %}
+        {% if boost_on and my_pred and my_pred.boost and pool.status != 'open' %}<span class="chip chip-boost chip-xs">Your boost ×{{ boost_factor }}</span>{% endif %}
         {% if match.multiplier and match.multiplier > 1 %}<span class="mult">×{{ match.multiplier }}</span>{% endif %}
     </header>
 
@@ -244,12 +244,13 @@
 
     {# --- While open: boost + potential points --- #}
     {% if interactive %}
+    {% if bonuses_on %}
     <div class="method-pick{% if not my_pred %} is-hidden{% endif %}" data-method="{{ my_pred.pick_method if my_pred and my_pred.pick_method else '' }}" data-round="{{ my_pred.pick_round if my_pred and my_pred.pick_round else '' }}">
         <div class="method-row">
-            <span class="kicker muted">How does it end? <span class="gold">+{{ method_bonus }}</span></span>
+            <span class="kicker muted">How does it end?</span>
             <div class="chips">
-                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'ko' %} on{% endif %}" data-method="ko" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'ko' else 'false' }}">KO / TKO</button>
-                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'dec' %} on{% endif %}" data-method="dec" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'dec' else 'false' }}">Decision</button>
+                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'ko' %} on{% endif %}" data-method="ko" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'ko' else 'false' }}">KO / TKO <span class="gold">+{{ bonus_ko }}</span></button>
+                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'dec' %} on{% endif %}" data-method="dec" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'dec' else 'false' }}">Decision <span class="gold">+{{ bonus_dec }}</span></button>
             </div>
         </div>
         <div class="method-row round-row{% if not (my_pred and my_pred.pick_method == 'ko') %} is-hidden{% endif %}">
@@ -261,13 +262,14 @@
             </div>
         </div>
     </div>
+    {% endif %}
     <footer class="fight-foot">
-        {% if late_open %}<span class="late-note">Added tonight. Pick now, picks close at the walkout.</span>{% else %}
+        {% if late_open %}<span class="late-note">Added tonight. Pick now, picks close at the walkout.</span>{% elif boost_on %}
         <button type="button" class="boost-btn{% if my_pred and my_pred.boost %} on{% endif %}" aria-pressed="{{ 'true' if my_pred and my_pred.boost else 'false' }}">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
-            <span class="boost-label">{% if my_pred and my_pred.boost %}Lock ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
+            <span class="boost-label">{% if my_pred and my_pred.boost %}Boost ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
         </button>{% endif %}
-        {% if pool.status == 'open' %}<button type="button" class="how-btn" aria-expanded="false"><span class="how-label">{% if my_pred and my_pred.pick_method == 'ko' and not my_pred.pick_round %}KO · round? +{{ round_bonus }}{% elif my_pred and my_pred.method_text %}{{ my_pred.method_text }}{% else %}How? +{{ method_bonus }}{% endif %}</span></button>{% endif %}
+        {% if pool.status == 'open' and bonuses_on %}<button type="button" class="how-btn" aria-expanded="false"><span class="how-label">{% if my_pred and my_pred.pick_method == 'ko' and not my_pred.pick_round %}KO · round? +{{ round_bonus }}{% elif my_pred and my_pred.method_text %}{{ my_pred.method_text }}{% else %}How? +{{ method_bonus }}{% endif %}</span></button>{% endif %}
         <span class="potential"><span class="potential-num">{% if my_pred %}+{{ '%.1f'|format(my_pred.max_points()) }}{% endif %}</span><small>{% if my_pred %} max pts{% else %}Tap a fighter{% endif %}</small></span>
     </footer>
     {% endif %}
@@ -289,7 +291,7 @@
                     <span class="avatar avatar-sm" style="background: {{ colors.get(pred.participant_id, '#555') }}">{{ pred.participant.display_name[:1]|upper }}</span>
                     <span class="pick-chip-name">{{ pred.participant.display_name }}</span>
                     {% if pred.method_text %}<span class="pick-chip-method">{{ pred.method_text }}</span>{% endif %}
-                    {% if pred.boost %}<span class="pick-chip-lock" aria-label="Lock of the Night"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>×{{ boost_factor }}</span>{% endif %}
+                    {% if pred.boost and boost_on %}<span class="pick-chip-lock" aria-label="Boosted"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>×{{ boost_factor }}</span>{% endif %}
                     {% if match.result == side %}<span class="pick-chip-pts">+{{ '%.1f'|format(pred.points()) }}</span>{% endif %}
                 </span>
                 {% endfor %}
@@ -617,6 +619,18 @@
     <input type="text" id="pool-info-name" data-field="name" value="{{ pool.name }}" maxlength="200" autocomplete="off">
     <label for="pool-info-desc">Note for your friends <small class="muted">(optional)</small></label>
     <input type="text" id="pool-info-desc" data-field="description" value="{{ pool.description or '' }}" maxlength="500" autocomplete="off" placeholder="e.g. Loser buys the first round">
+    {% if pool.status == 'open' %}
+    <label class="autolock-row results-by-row">
+        <span><strong>Finish bonuses</strong><small>Players can also call KO or decision (and the KO round) for extra points.</small></span>
+        <input type="checkbox" id="scoring-bonuses" class="switch" data-key="bonuses" {% if bonuses_on %}checked{% endif %}>
+    </label>
+    <label class="autolock-row scoring-row">
+        <span><strong>Boost ×{{ boost_factor }}</strong><small>Everyone may double one pick.</small></span>
+        <input type="checkbox" id="scoring-boost" class="switch" data-key="boost" {% if boost_on %}checked{% endif %}>
+    </label>
+    {% else %}
+    <p class="muted scoring-fixed">Scoring: {% if bonuses_on %}finish bonuses on{% else %}no finish bonuses{% endif %}, {% if boost_on %}Boost ×{{ boost_factor }} on{% else %}no boost{% endif %}. Fixed since the lock.</p>
+    {% endif %}
     <label class="autolock-row results-by-row">
         <span><strong>Only I enter results</strong><small>Walkouts and results by you (and admins). Off: anyone in the pool can.</small></span>
         <input type="checkbox" id="results-by" class="switch" {% if pool.results_by == 'manager' %}checked{% endif %}>
@@ -698,6 +712,16 @@ function switchTab(tabId) {
         });
     }
     var info = document.getElementById('pool-info');
+    document.querySelectorAll('#scoring-bonuses, #scoring-boost').forEach(function(sw) {
+        sw.addEventListener('change', function() {
+            var infoSaved = document.getElementById('pool-info-saved');
+            if (!sw.checked && !confirm(sw.dataset.key === 'boost' ? 'Turn the boost off? Boosts already set are removed.' : 'Turn finish bonuses off? KO/decision calls already made are removed.')) { sw.checked = true; return; }
+            var body = {}; body[sw.dataset.key] = sw.checked;
+            note(infoSaved, 'Saving…');
+            post('/pool/' + POOL_ID + '/edit', body).then(function() { note(infoSaved, 'Saved', 'ok'); setTimeout(function() { location.reload(); }, 400); })
+                .catch(function(err) { sw.checked = !sw.checked; note(infoSaved, 'Not saved', 'bad'); toast(err.message, 'error'); });
+        });
+    });
     var rb = document.getElementById('results-by');
     if (rb) rb.addEventListener('change', function() {
         var infoSaved = document.getElementById('pool-info-saved');
@@ -890,8 +914,8 @@ function applyStats(j) {
         if (btn) {
             btn.classList.toggle('on', on);
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-            btn.querySelector('.boost-label').textContent = on ? 'Lock ×' + BOOST_FACTOR : 'Boost';
-            btn.setAttribute('aria-label', on ? 'Lock of the Night, doubles this pick' : 'Make this your Lock of the Night');
+            btn.querySelector('.boost-label').textContent = on ? 'Boost ×' + BOOST_FACTOR : 'Boost';
+            btn.setAttribute('aria-label', on ? 'Boosted, doubles this pick' : 'Boost this pick');
         }
         var pot = f.querySelector('.potential');
         if (pot && j.potential && j.potential[id] !== undefined) {
@@ -903,8 +927,8 @@ function applyStats(j) {
     if (bs) {
         bs.dataset.on = j.boost_match_id ? 'true' : 'false';
         document.getElementById('boost-status-text').textContent = j.boost_match_id
-            ? 'Lock of the Night is set. It doubles that pick.'
-            : 'Lock of the Night not used yet. Boost one pick to double it.';
+            ? 'Boost is set. It doubles that pick.'
+            : 'Boost not used yet. Boost one pick to double it.';
     }
 }
 
@@ -999,7 +1023,7 @@ document.querySelectorAll('.fight').forEach(function(fight) {
                 document.querySelectorAll('.fight').forEach(function(f) {
                     var on = f === target, b = f.querySelector('.boost-btn');
                     f.classList.toggle('boosted', on);
-                    if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.querySelector('.boost-label').textContent = on ? 'Lock ×' + BOOST_FACTOR : 'Boost'; }
+                    if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.querySelector('.boost-label').textContent = on ? 'Boost ×' + BOOST_FACTOR : 'Boost'; }
                 });
             };
             paint(want ? fight : null);   // show the tap at once
