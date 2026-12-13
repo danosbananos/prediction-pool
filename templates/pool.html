@@ -310,15 +310,28 @@
 {% if live and next_match %}<div class="section-title list-head list-head-now">Now</div>{% endif %}
 {% if live and results_done %}<div class="section-title list-head list-head-done">Done</div>{% endif %}
 {% if live and (pool.matches|length - results_done - (1 if next_match else 0)) > 0 %}<div class="section-title list-head list-head-later">Still to come</div>{% endif %}
+{# While live only the fight that matters most in each group is shown big: the last one done and the first one still to come. #}
+{% set done_ids = pool.matches|selectattr('result')|map(attribute='id')|list %}
+{% set later_ids = pool.matches|rejectattr('result')|map(attribute='id')|reject('equalto', next_match.id if next_match else 0)|list %}
+{% set big_ids = ([done_ids[-1]] if done_ids else []) + ([later_ids[0]] if later_ids else []) %}
 {% for match in pool.matches %}
 {% set my_pred = my_preds.get(match.id) %}
 {% set interactive = me and match.picks_open %}
 {% set late_open = pool.status == 'locked' and match.picks_open %}
 {% set is_next = pool.status == 'locked' and next_match and next_match.id == match.id %}
-<article class="fight{% if live and interactive and not my_pred %} to-pick{% endif %}{% if pool.status == 'open' %} compact{% endif %}{% if live and not is_next %} slim{% endif %}{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
+<article class="fight{% if live and interactive and not my_pred %} to-pick{% endif %}{% if pool.status == 'open' %} compact{% endif %}{% if live and not is_next %} slim{% if match.id not in big_ids and not (interactive and not my_pred) %} mini{% endif %}{% endif %}{% if match.result %} has-result{% endif %}{% if is_next %} is-next{% endif %}{% if my_pred and my_pred.boost %} boosted{% endif %}"
          id="fight-{{ match.id }}" data-match="{{ match.id }}" data-result="{{ match.result or '' }}" data-revealed="{{ '1' if match.picks_visible else '0' }}"
          data-a="{{ match.participant_a }}" data-b="{{ match.participant_b }}" data-result-text="{{ match.result_text }}"
-         data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}">
+         data-my-points="{{ my_pred.points() if my_pred and match.result else '' }}" data-my-pick="{{ my_pred.pick if my_pred else '' }}"{% if live and match.result %} style="order: {{ 500 - loop.index }}"{% endif %}>
+    {% if live and not is_next %}
+    {% set la = match.participant_a.split(' ')[-1] %}{% set lb = match.participant_b.split(' ')[-1] %}
+    <button type="button" class="mini-row" aria-expanded="false" aria-label="Show this fight">
+        <span class="mini-main">{% if match.result == 'a' %}<strong>{{ la }}</strong> def. {{ lb }}{% elif match.result == 'b' %}<strong>{{ lb }}</strong> def. {{ la }}{% else %}{{ la }} vs {{ lb }}{% endif %}</span>
+        <span class="mini-sub">{% if match.result == 'draw' %}Draw{% elif match.result %}{{ match.result_text }}{% else %}{% if match.start_hhmm %}{{ match.start_hhmm }}{% endif %}{% if my_pred %}{% if match.start_hhmm %} · {% endif %}you: {{ la if my_pred.pick == 'a' else lb }}{% endif %}{% endif %}</span>
+        {% if match.result and my_pred %}<span class="mini-pts {{ 'right' if my_pred.points() > 0 else 'wrong' }}">{% if my_pred.points() > 0 %}+{{ '%.1f'|format(my_pred.points()) }}{% else %}0{% endif %}</span>{% endif %}
+        <svg class="mini-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    {% endif %}
     <header class="fight-top">
         <span class="kicker muted">{% if match.card_label %}{{ loop.index }} · {{ match.card_label|replace('Grand Prix', 'GP') }}{% else %}Fight {{ loop.index }}{% endif %}{% if match.start_hhmm and not match.result %} · <span class="fight-time">{{ match.start_hhmm }}</span>{% endif %}</span>
         {% if late_open %}<span class="chip chip-boost chip-xs">Picks open</span>{% endif %}
@@ -326,6 +339,7 @@
         {% if match.result %}<span class="chip chip-final chip-xs">Final</span>{% endif %}
         {% if boost_on and my_pred and my_pred.boost and pool.status != 'open' %}<span class="chip chip-boost chip-xs">Your boost ×{{ boost_factor }}</span>{% endif %}
         {% if match.multiplier and match.multiplier > 1 %}<span class="mult">×{{ match.multiplier }}</span>{% endif %}
+        {% if live and not is_next %}<button type="button" class="mini-close" aria-label="Show less of this fight"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>{% endif %}
     </header>
 
     <div class="corners">
@@ -930,6 +944,25 @@ function sharePool() {
         window.prompt('Copy this link', url);
     }
 }
+
+// --- Live list: small rows open and close, and stay that way across the automatic refresh ---
+(function() {
+    var KEY = 'pp-rows-{{ pool.id }}', saved = {};
+    try { saved = JSON.parse(sessionStorage.getItem(KEY) || '{}') || {}; } catch (e) {}
+    document.querySelectorAll('.fight.slim').forEach(function(f) {
+        var row = f.querySelector('.mini-row'), close = f.querySelector('.mini-close');
+        if (!row) return;
+        var set = function(mini, keep) {
+            f.classList.toggle('mini', mini);
+            row.setAttribute('aria-expanded', mini ? 'false' : 'true');
+            if (keep) { saved[f.dataset.match] = mini ? 'mini' : 'open'; try { sessionStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+        };
+        var was = saved[f.dataset.match];
+        if (was && !f.classList.contains('to-pick')) set(was === 'mini', false); else set(f.classList.contains('mini'), false);
+        row.addEventListener('click', function() { set(false, true); });
+        if (close) close.addEventListener('click', function() { set(true, true); });
+    });
+})();
 
 // --- Picks: tap a corner, autosave -------------------------------------
 var POOL_ID = '{{ pool.id }}';

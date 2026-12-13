@@ -1706,6 +1706,20 @@
         .fight-list[data-f="pick"] .fight:not(.to-pick), .fight-list[data-f="pick"] .list-head { display: none; }
         .fight-list.live .list-head-later { order: -10; }
         .fight.slim { margin-bottom: 0.6rem; }
+        .mini-row { display: none; }
+        .fight.mini > :not(.mini-row) { display: none; }
+        .fight.mini .mini-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 48px; padding: 0.4rem 0.8rem; background: none; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+        .mini-main { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-condensed); font-weight: 600; font-size: 0.95rem; letter-spacing: 0.03em; text-transform: uppercase; color: var(--text-muted); }
+        .mini-main strong { color: var(--text); font-weight: 700; }
+        .mini-sub { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8rem; color: var(--text-muted); }
+        .mini-pts { font-family: var(--font-impact); font-size: 1rem; }
+        .mini-pts.right { color: var(--lime); }
+        .mini-pts.wrong { color: var(--text-muted); }
+        .mini-chev { flex: none; color: var(--text-muted); }
+        .fight.mini { margin-bottom: 0.4rem; }
+        .mini-close { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 28px; margin: -0.2rem -0.5rem -0.2rem 0; background: none; border: 0; color: var(--text-muted); cursor: pointer; }
+        .fight-top .mini-close { margin-left: auto; }
+        .fight-top .mult + .mini-close { margin-left: 0; }
         .fight.slim .fight-top { min-height: 28px; padding: 0.35rem 0.8rem 0.3rem; }
         .fight.slim .corners { min-height: 84px; }
         .fight.slim .corner { padding: 0.45rem 0.8rem 0.5rem; }
