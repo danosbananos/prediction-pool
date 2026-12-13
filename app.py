@@ -189,8 +189,9 @@ METHOD_BONUS = 2  # classic bonus (pools made before per-pool bonuses): right me
 ROUND_BONUS = 3   # classic bonus: right KO round
 # Finish bonuses for new pools: (decision, KO/TKO, right KO round). Old pools keep NULL = classic 2/2/3.
 # Since 13 Dec 2026 new pools use percentages of the pick's own points (odds x multiplier),
-# so the bonus grows with the odds: decision +50%, KO/TKO +100%, right KO round another +100%.
-NEW_POOL_BONUS = (50, 100, 100)
+# so the bonus grows with the odds: decision +50%, KO/TKO +75%, right KO round another +75% (Daan, 13 Dec 2026:
+# about 65% of Glory fights end by decision, and the round call has to be worth the risk).
+NEW_POOL_BONUS = (50, 75, 75)
 MAX_ROUNDS = 5
 METHOD_LABELS = {'ko': 'KO/TKO', 'dec': 'Decision'}
 
@@ -3916,6 +3917,13 @@ with app.app_context():
     _ensure_column('pool', 'bonus_ko', 'INTEGER')
     _ensure_column('pool', 'bonus_round', 'INTEGER')
     _ensure_column('pool', 'boost_on', 'INTEGER')
+    # Pools made while the percentages were 50/100/100 and that are still open move to 50/75/75.
+    try:
+        db.session.execute(db.text("UPDATE pool SET bonus_ko = 75, bonus_round = 75 WHERE bonus_pct = 1 "
+                                   "AND bonus_ko = 100 AND bonus_round = 100 AND status = 'open'"))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')
