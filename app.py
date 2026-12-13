@@ -184,9 +184,11 @@ def country_flag_filter(code):
 # Models
 # ---------------------------------------------------------------------------
 
-BOOST_FACTOR = 2  # "Lock of the Night" multiplier
-METHOD_BONUS = 2  # correct winner + correct method (KO/TKO or decision)
-ROUND_BONUS = 3   # correct winner by KO/TKO + correct round
+BOOST_FACTOR = 2  # the Boost: doubles one pick per player
+METHOD_BONUS = 2  # classic bonus (pools made before per-pool bonuses): right method, KO/TKO or decision
+ROUND_BONUS = 3   # classic bonus: right KO round
+# Finish bonuses for new pools: (decision, KO/TKO, right KO round). Old pools keep NULL = classic 2/2/3.
+NEW_POOL_BONUS = (2, 2, 3)
 MAX_ROUNDS = 5
 METHOD_LABELS = {'ko': 'KO/TKO', 'dec': 'Decision'}
 
@@ -218,6 +220,33 @@ class Pool(db.Model):
     auto_lock = db.Column(db.Integer, nullable=True)   # NULL = on when a start time is known, 0 = off, 1 = on
     lock_at = db.Column(db.String(40), nullable=True)  # ISO, UTC; NULL = the event's start time
     results_by = db.Column(db.String(10), nullable=True)  # NULL/'all' = anyone in the pool, 'manager' = creator + admins
+    bonus_dec = db.Column(db.Integer, nullable=True)    # finish bonuses; NULL = classic METHOD_BONUS / ROUND_BONUS
+    bonus_ko = db.Column(db.Integer, nullable=True)
+    bonus_round = db.Column(db.Integer, nullable=True)
+    boost_on = db.Column(db.Integer, nullable=True)     # NULL/1 = the Boost is part of this pool, 0 = no boost
+
+    def method_bonus(self, method):
+        if method == 'dec':
+            return METHOD_BONUS if self.bonus_dec is None else self.bonus_dec
+        if method == 'ko':
+            return METHOD_BONUS if self.bonus_ko is None else self.bonus_ko
+        return 0
+
+    @property
+    def round_bonus(self):
+        return ROUND_BONUS if self.bonus_round is None else self.bonus_round
+
+    @property
+    def bonuses_on(self):
+        return bool(self.method_bonus('dec') or self.method_bonus('ko') or self.round_bonus)
+
+    @property
+    def boost_enabled(self):
+        return self.boost_on != 0
+
+    @property
+    def boost_factor(self):
+        return BOOST_FACTOR if self.boost_enabled else 1
 
     @property
     def lock_time(self):
@@ -393,7 +422,7 @@ class Prediction(db.Model):
     participant_id = db.Column(db.Integer, db.ForeignKey('participant.id'), nullable=False)
     match_id = db.Column(db.Integer, db.ForeignKey('match.id'), nullable=False)
     pick = db.Column(db.String(10), nullable=False)  # 'a' or 'b'
-    boost = db.Column(db.Boolean, default=False)  # "Lock of the Night": doubles this pick
+    boost = db.Column(db.Boolean, default=False)  # the Boost: doubles this pick
 
     pick_method = db.Column(db.String(10), nullable=True)  # 'ko' or 'dec' (optional bonus pick)
     pick_round = db.Column(db.Integer, nullable=True)       # round of the KO/TKO (optional bonus pick)
@@ -409,15 +438,17 @@ class Prediction(db.Model):
 
     def _total(self, bonus):
         base = self.match.potential_score(self.pick)
-        return round((base + bonus) * (BOOST_FACTOR if self.boost else 1), 1)
+        boosted = self.boost and self.match.pool.boost_enabled
+        return round((base + bonus) * (BOOST_FACTOR if boosted else 1), 1)
 
     def max_points(self):
         """Points if everything on this pick comes true."""
+        pool = self.match.pool
         bonus = 0
         if self.pick_method:
-            bonus += METHOD_BONUS
+            bonus += pool.method_bonus(self.pick_method)
             if self.pick_method == 'ko' and self.pick_round:
-                bonus += ROUND_BONUS
+                bonus += pool.round_bonus
         return self._total(bonus)
 
     def bonus_earned(self):
@@ -426,9 +457,9 @@ class Prediction(db.Model):
             return 0
         bonus = 0
         if self.pick_method and self.pick_method == m.result_method:
-            bonus += METHOD_BONUS
+            bonus += m.pool.method_bonus(m.result_method)
             if m.result_method == 'ko' and self.pick_round and self.pick_round == m.result_round:
-                bonus += ROUND_BONUS
+                bonus += m.pool.round_bonus
         return bonus
 
     def points(self):
@@ -917,7 +948,9 @@ def pool_manager_name(pool):
 
 
 def _lock_text(p, me):
-    """'Lock ×2: Hamicha +6.6' for the standings, once that fight walked out (always for yourself)."""
+    """'Boost ×2: Hamicha +6.6' for the standings, once that fight walked out (always for yourself)."""
+    if not p.pool.boost_enabled:
+        return ''
     pred = next((x for x in p.predictions if x.boost), None)
     if not pred or not pred.match:
         return ''
@@ -925,7 +958,7 @@ def _lock_text(p, me):
     if not (m.picks_visible or (me and me.id == p.id)):
         return ''
     name = (m.participant_a if pred.pick == 'a' else m.participant_b).split(' ')[-1]
-    text = f'Lock ×{BOOST_FACTOR}: {name}'
+    text = f'Boost ×{BOOST_FACTOR}: {name}'
     if m.result:
         text += f' +{pred.points():.1f}' if pred.points() > 0 else ' (lost)'
     return text
@@ -933,12 +966,12 @@ def _lock_text(p, me):
 
 def bookies_score(pool):
     """Score of 'The Bookies': a ghost player who always picks the favourite to win by decision."""
-    return round(sum(m.potential_score(m.favourite) + (METHOD_BONUS if m.result_method == 'dec' else 0)
+    return round(sum(m.potential_score(m.favourite) + (pool.method_bonus('dec') if m.result_method == 'dec' else 0)
                      for m in pool.matches if m.favourite and m.result == m.favourite), 1)
 
 
 def bookies_max(pool):
-    return round(sum(m.potential_score(m.favourite) + METHOD_BONUS for m in pool.matches if m.favourite), 1)
+    return round(sum(m.potential_score(m.favourite) + pool.method_bonus('dec') for m in pool.matches if m.favourite), 1)
 
 
 def card_stats(pool, participant):
@@ -967,14 +1000,15 @@ def card_stats(pool, participant):
         'bookies_max': bookies_max(pool),
         'saved': bool(participant and participant.card_saved),
         'ever_saved': bool(participant and participant.submitted_at),
-        'open_calls': sum(1 for m in pool.matches if preds.get(m.id) and (
+        'open_calls': 0 if not pool.bonuses_on else sum(1 for m in pool.matches if preds.get(m.id) and (
             not preds[m.id].pick_method or (preds[m.id].pick_method == 'ko' and not preds[m.id].pick_round))),
     }
 
 
 def pool_state_version(pool):
     """Cheap fingerprint of everything that should make open pages refresh."""
-    parts = [pool.status, pool.name, str(len(pool.participants)), pool.lock_time_iso, pool.results_by or 'all']
+    parts = [pool.status, pool.name, str(len(pool.participants)), pool.lock_time_iso, pool.results_by or 'all',
+             f'{pool.bonus_dec}{pool.bonus_ko}{pool.bonus_round}{pool.boost_on}']
     parts += [f'{p.id}:{p.submitted_sig or ""}' for p in sorted(pool.participants, key=lambda p: p.id)]
     for m in pool.matches:
         parts.append(f"{m.id}:{m.result or '-'}:{m.result_method or '-'}:{m.result_round or '-'}:{1 if m.revealed else 0}:{m.odds_a}:{m.odds_b}:"
@@ -1120,7 +1154,8 @@ def create_pool():
     if not name:
         flash('Please enter a pool name.', 'error')
         return redirect(url_for('home'))
-    pool = Pool(name=name[:200], creator_participant_id=0)  # 0 = creator has not joined yet
+    pool = Pool(name=name[:200], creator_participant_id=0,  # 0 = creator has not joined yet
+                bonus_dec=NEW_POOL_BONUS[0], bonus_ko=NEW_POOL_BONUS[1], bonus_round=NEW_POOL_BONUS[2], boost_on=1)
     if event:
         _link_pool_to_event(pool, event)
     db.session.add(pool)
@@ -1186,8 +1221,11 @@ def pool_view(pool_id):
                            state_version=pool_state_version(pool),
                            odds_api=bool(os.environ.get('ODDS_API_KEY')),
                            has_season=bool(pool.status != 'open' and season_pool_ids(pool)),
-                           boost_factor=BOOST_FACTOR, method_bonus=METHOD_BONUS,
-                           round_bonus=ROUND_BONUS, max_rounds=MAX_ROUNDS)
+                           boost_factor=BOOST_FACTOR, boost_on=pool.boost_enabled,
+                           bonus_dec=pool.method_bonus('dec'), bonus_ko=pool.method_bonus('ko'),
+                           bonuses_on=pool.bonuses_on,
+                           method_bonus=max(pool.method_bonus('dec'), pool.method_bonus('ko')),
+                           round_bonus=pool.round_bonus, max_rounds=MAX_ROUNDS)
 
 
 def build_standings(pool, me=None):
@@ -1419,7 +1457,7 @@ def healthz():
 
 @app.route('/pool/<pool_id>/pick', methods=['POST'])
 def save_pick(pool_id):
-    """Autosave one pick (and the Lock of the Night boost) from the fight card."""
+    """Autosave one pick (and the Boost) from the fight card."""
     pool = get_pool_or_404(pool_id)
     me = current_participant(pool_id)
     if not me:
@@ -1445,7 +1483,7 @@ def save_pick(pool_id):
             pred = Prediction(participant=me, match=match, pick=pick, boost=False)
             db.session.add(pred)
 
-    if 'method' in data:
+    if 'method' in data and pool.bonuses_on:
         if not pred:
             return jsonify({'ok': False, 'error': 'Pick a fighter first.'}), 400
         method = data.get('method')
@@ -1461,7 +1499,7 @@ def save_pick(pool_id):
             rnd = None
         pred.pick_round = rnd if (rnd and 1 <= rnd <= match.rounds and pred.pick_method == 'ko') else None
 
-    if 'boost' in data and pool.status == 'open':
+    if 'boost' in data and pool.status == 'open' and pool.boost_enabled:
         want = data.get('boost') in (True, 'true', '1', 1, 'on')
         if want and not pred:
             return jsonify({'ok': False, 'error': 'Pick a fighter first, then boost.'}), 400
@@ -2672,9 +2710,24 @@ def edit_pool(pool_id):
             pool.description = str(data.get('description') or '').strip()[:500]
         if 'results_by' in data:
             pool.results_by = 'manager' if data.get('results_by') == 'manager' else None
+        if ('bonuses' in data or 'boost' in data) and pool.status != 'open':
+            return jsonify({'ok': False, 'error': 'The scoring is fixed once the pool is locked.'}), 409
+        if 'bonuses' in data:
+            on = bool(data.get('bonuses'))
+            pool.bonus_dec, pool.bonus_ko, pool.bonus_round = NEW_POOL_BONUS if on else (0, 0, 0)
+            if not on:
+                for m in pool.matches:
+                    for pr in m.predictions:
+                        pr.pick_method, pr.pick_round = None, None
+        if 'boost' in data:
+            pool.boost_on = 1 if data.get('boost') else 0
+            if not pool.boost_on:
+                for m in pool.matches:
+                    for pr in m.predictions:
+                        pr.boost = False
         db.session.commit()
         return jsonify({'ok': True, 'name': pool.name, 'description': pool.description or '',
-                        'results_by': pool.results_by or 'all'})
+                        'results_by': pool.results_by or 'all', 'bonuses': pool.bonuses_on, 'boost': pool.boost_enabled})
     name = request.form.get('name', '').strip()
     description = request.form.get('description', '').strip()
     if name:
@@ -3846,6 +3899,10 @@ with app.app_context():
     _ensure_column('participant', 'submitted_sig', 'VARCHAR(16)')
     _ensure_column('pool', 'lock_at', 'VARCHAR(40)')
     _ensure_column('pool', 'results_by', 'VARCHAR(10)')
+    _ensure_column('pool', 'bonus_dec', 'INTEGER')
+    _ensure_column('pool', 'bonus_ko', 'INTEGER')
+    _ensure_column('pool', 'bonus_round', 'INTEGER')
+    _ensure_column('pool', 'boost_on', 'INTEGER')
     _ensure_column('match', 'glory_fight_id', 'INTEGER')
     _ensure_column('match', 'card_label', 'VARCHAR(120)')
     _ensure_column('match', 'late', 'BOOLEAN DEFAULT FALSE')

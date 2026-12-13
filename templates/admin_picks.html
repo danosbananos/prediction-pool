@@ -36,7 +36,7 @@
     <p><small class="muted">No fights in this pool yet.</small></p>
     {% endfor %}
     {% if pool.matches %}
-    <label class="pick-boost" style="margin-top: 0.75rem;"><input type="radio" name="boost" value="" {{ 'checked' if not (mine.values()|selectattr('boost')|list) }}> No x2 (Lock of the Night)</label>
+    <label class="pick-boost" style="margin-top: 0.75rem;"><input type="radio" name="boost" value="" {{ 'checked' if not (mine.values()|selectattr('boost')|list) }}> No boost (×2)</label>
     <button type="submit" class="btn btn-primary btn-full mt-2">Save picks</button>
     {% endif %}
 </form>

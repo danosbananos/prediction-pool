@@ -24,7 +24,7 @@
         <div class="slide-title big">{{ best.winner }}</div>
         {% if best.result_text %}<div class="slide-title">{{ best.result_text }}</div>{% endif %}
         <div class="slide-badge">+{{ '%.1f'|format(best.points) }}</div>
-        <p>{% if best.boost %}Your Lock of the Night paid double. {% endif %}{% if best.bonus %}You called how it ended, too. {% endif %}{% if best.underdog and best.odds %}An underdog at {{ '%.2f'|format(best.odds) }}, and you saw it coming.{% elif not best.boost and not best.bonus %}Your biggest score of the night.{% endif %}</p>
+        <p>{% if best.boost %}Your Boost paid double. {% endif %}{% if best.bonus %}You called how it ended, too. {% endif %}{% if best.underdog and best.odds %}An underdog at {{ '%.2f'|format(best.odds) }}, and you saw it coming.{% elif not best.boost and not best.bonus %}Your biggest score of the night.{% endif %}</p>
     </section>
     {% endif %}
 
