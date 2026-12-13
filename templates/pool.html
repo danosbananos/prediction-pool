@@ -193,7 +193,7 @@
     <summary>How scoring works</summary>
     <ul>
         <li><strong>Pick the winner:</strong> you score the odds × the fight's multiplier.</li>
-        {% if bonuses_on %}<li><strong>Call how it ends:</strong> {% if bonus_ko == bonus_dec %}+{{ bonus_ko }} for KO/TKO or decision{% else %}+{{ bonus_dec }} for a decision, +{{ bonus_ko }} for a KO/TKO{% endif %}, +{{ round_bonus }} more for the right KO round.</li>{% endif %}
+        {% if bonuses_on %}<li><strong>Call how it ends:</strong> {% if bonus_ko == bonus_dec %}{{ bonus_ko }} for KO/TKO or decision{% else %}{{ bonus_dec }} for a decision, {{ bonus_ko }} for a KO/TKO{% endif %}, {{ round_bonus }} more for the right KO round{% if bonus_pct %} (% of that pick's points, so it grows with the odds){% endif %}.</li>{% endif %}
         {% if boost_on %}<li><strong>Boost ×{{ boost_factor }}:</strong> boost one pick to double everything it scores.</li>{% endif %}
         <li><strong>Sealed picks:</strong> nobody sees your picks until that fight walks out.</li>
     </ul>
@@ -249,12 +249,12 @@
         <div class="method-row">
             <span class="kicker muted">How does it end?</span>
             <div class="chips">
-                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'ko' %} on{% endif %}" data-method="ko" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'ko' else 'false' }}">KO / TKO <span class="gold">+{{ bonus_ko }}</span></button>
-                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'dec' %} on{% endif %}" data-method="dec" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'dec' else 'false' }}">Decision <span class="gold">+{{ bonus_dec }}</span></button>
+                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'ko' %} on{% endif %}" data-method="ko" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'ko' else 'false' }}">KO / TKO <span class="gold">{{ bonus_ko }}</span></button>
+                <button type="button" class="opt-chip{% if my_pred and my_pred.pick_method == 'dec' %} on{% endif %}" data-method="dec" aria-pressed="{{ 'true' if my_pred and my_pred.pick_method == 'dec' else 'false' }}">Decision <span class="gold">{{ bonus_dec }}</span></button>
             </div>
         </div>
         <div class="method-row round-row{% if not (my_pred and my_pred.pick_method == 'ko') %} is-hidden{% endif %}">
-            <span class="kicker muted">Round <span class="gold">+{{ round_bonus }}</span></span>
+            <span class="kicker muted">Round <span class="gold">{{ round_bonus }}</span></span>
             <div class="chips">
                 {% for r in range(1, match.rounds + 1) %}
                 <button type="button" class="opt-chip round-chip{% if my_pred and my_pred.pick_round == r %} on{% endif %}" data-round="{{ r }}" aria-pressed="{{ 'true' if my_pred and my_pred.pick_round == r else 'false' }}" aria-label="Round {{ r }}">{{ r }}</button>
@@ -269,7 +269,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
             <span class="boost-label">{% if my_pred and my_pred.boost %}Boost ×{{ boost_factor }}{% else %}Boost{% endif %}</span>
         </button>{% endif %}
-        {% if pool.status == 'open' and bonuses_on %}<button type="button" class="how-btn" aria-expanded="false"><span class="how-label">{% if my_pred and my_pred.pick_method == 'ko' and not my_pred.pick_round %}KO · round? +{{ round_bonus }}{% elif my_pred and my_pred.method_text %}{{ my_pred.method_text }}{% else %}How? +{{ method_bonus }}{% endif %}</span></button>{% endif %}
+        {% if pool.status == 'open' and bonuses_on %}<button type="button" class="how-btn" aria-expanded="false"><span class="how-label">{% if my_pred and my_pred.pick_method == 'ko' and not my_pred.pick_round %}KO · round? {{ round_bonus }}{% elif my_pred and my_pred.method_text %}{{ my_pred.method_text }}{% else %}How? {{ method_bonus }}{% endif %}</span></button>{% endif %}
         <span class="potential"><span class="potential-num">{% if my_pred %}+{{ '%.1f'|format(my_pred.max_points()) }}{% endif %}</span><small>{% if my_pred %} max pts{% else %}Tap a fighter{% endif %}</small></span>
     </footer>
     {% endif %}
@@ -835,8 +835,8 @@ function sharePool() {
 // --- Picks: tap a corner, autosave -------------------------------------
 var POOL_ID = '{{ pool.id }}';
 var BOOST_FACTOR = {{ boost_factor }};
-var METHOD_BONUS = {{ method_bonus }};
-var ROUND_BONUS = {{ round_bonus }};
+var METHOD_BONUS = {{ method_bonus|tojson }};
+var ROUND_BONUS = {{ round_bonus|tojson }};
 
 // Picks show at once and save in the background, one after the other so answers never cross.
 var pickQueue = Promise.resolve(), pickPending = 0, saveTimer;
@@ -980,8 +980,8 @@ document.querySelectorAll('.fight').forEach(function(fight) {
                 c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false');
             });
             if (howBtn) howBtn.querySelector('.how-label').textContent = mp.dataset.method === 'ko'
-                ? (mp.dataset.round ? 'KO/TKO R' + mp.dataset.round : 'KO · round? +' + ROUND_BONUS)
-                : (mp.dataset.method === 'dec' ? 'Decision' : 'How? +' + METHOD_BONUS);
+                ? (mp.dataset.round ? 'KO/TKO R' + mp.dataset.round : 'KO · round? ' + ROUND_BONUS)
+                : (mp.dataset.method === 'dec' ? 'Decision' : 'How? ' + METHOD_BONUS);
             refreshCalls();
         };
         mp.querySelectorAll('.opt-chip').forEach(function(chip) {
