@@ -1834,6 +1834,12 @@
         .opt-chip.call-chip.on .call-pct { color: #3B2F08; }
         .call-hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
         .call-note { font-size: 0.78rem; color: var(--text-muted); }
+        .est-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.6rem; }
+        .est-row[hidden] { display: none; }
+        .est-btn { flex: none; min-height: 40px; padding: 0 0.8rem; border-radius: 10px; cursor: pointer; background: var(--bg-surface); border: 1px dashed var(--gold); color: var(--gold); font: inherit; font-size: 0.85rem; font-weight: 600; }
+        .est-note { font-size: 0.78rem; color: var(--text-muted); }
+        .chip-est { border: 1px dashed var(--border-light); color: var(--text-muted); background: none; }
+        .est-mark { font-size: 0.8em; opacity: 0.8; margin-right: 0.1em; }
         .rounds-pick { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.4rem; }
         .rounds-pick button { min-height: 40px; padding: 0 0.8rem; border-radius: 10px; cursor: pointer; background: var(--bg-surface); border: 1px solid var(--border-light); color: var(--text); font: inherit; font-size: 0.85rem; font-weight: 600; }
         .rounds-pick button[aria-pressed=true] { background: #2A2410; border-color: var(--gold); color: var(--gold); }
