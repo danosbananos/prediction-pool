@@ -274,6 +274,7 @@
 </div>
 {% endif %}
 
+<a class="season-link screen-link" href="{{ url_for('pool_screen', pool_id=pool.id) }}">Second screen: the night on your iPad or TV &rarr;</a>
 {% if has_season %}
 <a class="season-link" href="{{ url_for('season', pool_id=pool.id) }}">Season table: all your fight nights &rarr;</a>
 {% endif %}

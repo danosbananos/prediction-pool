@@ -139,6 +139,18 @@ def _same_origin_posts():
 PRIVATE_PREFIXES = ('/pool/', '/admin', '/settings')
 # Pool pages anyone with the link may open: the join and sign-in forms (and signing out).
 POOL_OPEN_ENDPOINTS = {'join_pool', 'signin', 'logout'}
+# The second screen (iPad / TV) also opens with a key in its link, so it needs no PIN.
+SCREEN_ENDPOINTS = {'pool_screen', 'pool_screen_json'}
+
+
+def screen_key(pool_id):
+    import hashlib, hmac
+    return hmac.new(app.config['SECRET_KEY'].encode(), f'screen:{pool_id}'.encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def screen_key_ok(pool_id, key):
+    import hmac
+    return bool(key) and hmac.compare_digest(str(key), screen_key(pool_id))
 
 
 @app.before_request
@@ -149,6 +161,8 @@ def _members_only():
         return None
     if session.get(f'creator_{pool_id}') or current_participant(pool_id) or is_admin():
         return None
+    if request.endpoint in SCREEN_ENDPOINTS and screen_key_ok(pool_id, request.args.get('k', '')):
+        return None   # a second screen opened with the link a player sent to it
     session.pop(f'participant_{pool_id}', None)  # a player who was removed
     if request.method != 'GET' or request.is_json or request.path.endswith('.json'):
         return jsonify({'ok': False, 'error': 'Join the pool first.'}), 403
@@ -1503,6 +1517,140 @@ def _forget_state(resp):
         pid = (request.view_args or {}).get('pool_id')
         if pid:
             _state_cache.pop(pid, None)
+            _screen_cache.pop(pid, None)
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Second screen: a lean-back scoreboard for an iPad or TV next to the fights
+# ---------------------------------------------------------------------------
+# It shows only what everyone in the pool may see: picks appear at the walkout, never before,
+# also not the picks of whoever opened it. The page draws itself from screen.json and keeps
+# itself up to date, so nobody has to touch it during the night.
+
+_screen_cache = {}
+
+
+def screen_payload(pool):
+    rows, _colors, _has_bookies = build_standings(pool)
+    people = sorted(pool.participants, key=lambda p: p.id)
+    humans = [r for r in rows if not r['is_bookies']]
+    total = len(pool.matches)
+    done = [m for m in pool.matches if m.result]
+
+    right = {}   # fights called right per player (results are public)
+    for p in people:
+        right[f'p{p.id}'] = sum(1 for pr in p.predictions if pr.match and pr.match.result and pr.pick == pr.match.result)
+    bookies_right = sum(1 for m in done if m.favourite and m.result == m.favourite)
+
+    standings = []
+    for r in rows:
+        human_rank = 1 + sum(1 for o in humans if o['score'] > r['score'])
+        standings.append({
+            'key': r['key'], 'name': r['name'], 'initial': r['initial'], 'color': r['color'],
+            'score': r['score'], 'rank': r['rank'] if r['is_bookies'] else human_rank, 'bookies': r['is_bookies'],
+            'picked': r['picked'], 'saved': bool(r.get('saved')), 'boost': r.get('lock') or '',
+            'right': bookies_right if r['is_bookies'] else right.get(r['key'], 0),
+        })
+
+    by_id = {p.id: r for p, r in ((p, next(x for x in rows if x['key'] == f'p{p.id}')) for p in people)}
+    fights = []
+    for i, m in enumerate(pool.matches):
+        visible = m.picks_visible
+        f = {
+            'id': m.id, 'n': i + 1, 'a': m.participant_a, 'b': m.participant_b,
+            'img_a': thumb_filter(m.fighter_a_image) if m.fighter_a_image else '',
+            'img_b': thumb_filter(m.fighter_b_image) if m.fighter_b_image else '',
+            'flag_a': m.fighter_a_flag or '', 'flag_b': m.fighter_b_flag or '',
+            'rec_a': m.fighter_a_record or '', 'rec_b': m.fighter_b_record or '',
+            'odds_a': m.odds_a, 'odds_b': m.odds_b, 'est': m.odds_estimated, 'fav': m.favourite,
+            'label': m.card_label or '', 'rounds': m.rounds, 'mult': m.multiplier or 1,
+            'time': m.start_hhmm, 'result': m.result, 'result_text': m.result_text,
+            'visible': visible, 'late': bool(m.late and m.picks_open), 'n_picks': len(m.predictions),
+            'picks': {'a': [], 'b': []}, 'if': None,
+        }
+        if visible:
+            gains = {'a': {}, 'b': {}}
+            for pred in sorted(m.predictions, key=lambda pr: pr.participant_id):
+                row = by_id.get(pred.participant_id)
+                if not row or pred.pick not in ('a', 'b'):
+                    continue
+                f['picks'][pred.pick].append({
+                    'key': row['key'], 'name': row['name'], 'initial': row['initial'], 'color': row['color'],
+                    'call': pred.method_text, 'boost': bool(pred.boost and pool.boost_enabled),
+                    'base': pred._total(0), 'max': pred.max_points(), 'got': pred.points() if m.result else None,
+                })
+                gains[pred.pick][row['key']] = pred._total(0)
+            if m.favourite and people:
+                base = m.potential_score(m.favourite)
+                top = round(base + pool.bonus_points(base, 'dec'), 1)
+                got = None
+                if m.result:
+                    got = 0.0 if m.result != m.favourite else (top if m.result_method == 'dec' else base)
+                f['picks'][m.favourite].append({
+                    'key': 'bookies', 'name': 'The Bookies', 'initial': '%', 'color': BOOKIES_COLOR,
+                    'call': METHOD_LABELS['dec'] if pool.method_bonus('dec') else '', 'boost': False,
+                    'base': base, 'max': top, 'got': got})
+            if not m.result and len(humans) > 1:
+                # Who leads the pool if this corner wins (winner points only, a right finish call adds more)
+                f['if'] = {}
+                for side in ('a', 'b'):
+                    totals = {r['key']: round(r['score'] + gains[side].get(r['key'], 0), 1) for r in humans}
+                    best = max(totals.values())
+                    f['if'][side] = [r['name'] for r in humans if totals[r['key']] == best] if best > 0 else []
+        fights.append(f)
+
+    now = next((m for m in pool.matches if not m.result), None)
+    best = max((r['score'] for r in humans), default=0)
+    return {
+        'version': pool_state_version(pool), 'status': pool.status, 'name': pool.name,
+        'note': pool.description or '', 'lock_iso': pool.lock_time_iso,
+        'total': total, 'done': len(done), 'now_id': now.id if now else None,
+        'last_id': done[-1].id if done else None,
+        'players': len(people), 'standings': standings, 'fights': fights,
+        'champions': [r['name'] for r in humans if r['score'] == best] if pool.status == 'finished' else [],
+        'server_now': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+
+
+def _screen_data(pool_id):
+    now = _time.monotonic()
+    hit = _screen_cache.get(pool_id)
+    if hit and hit[0] > now:
+        return hit[1]
+    pool = get_pool_or_404(pool_id)
+    payload = screen_payload(pool)
+    ttl = STATE_CACHE_SECONDS
+    lock = pool.lock_time
+    if lock:
+        ttl = max(0.0, min(ttl, (lock - datetime.utcnow()).total_seconds()))
+    _screen_cache[pool_id] = (now + ttl, payload)
+    return payload
+
+
+@app.route('/pool/<pool_id>/screen')
+def pool_screen(pool_id):
+    pool = get_pool_or_404(pool_id)
+    try:
+        warm_thumbs(pool)
+    except Exception:
+        db.session.rollback()
+    key = screen_key(pool_id)
+    share_url = url_for('pool_screen', pool_id=pool_id, k=key, _external=True)
+    if not request.host.startswith(('localhost', '127.0.0.1')):
+        share_url = share_url.replace('http://', 'https://', 1)
+    member = bool(session.get(f'creator_{pool_id}') or current_participant(pool_id) or is_admin())
+    resp = Response(render_template('screen.html', pool=pool, payload=screen_payload(pool), member=member,
+                                    data_url=url_for('pool_screen_json', pool_id=pool_id, k=request.args.get('k') or None),
+                                    share_url=share_url))
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.route('/pool/<pool_id>/screen.json')
+def pool_screen_json(pool_id):
+    resp = jsonify(_screen_data(pool_id))
+    resp.headers['Cache-Control'] = 'no-store'
     return resp
 
 

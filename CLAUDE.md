@@ -50,6 +50,7 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 - **Who enters results:** `Pool.results_by` (NULL/'all' = anyone in the pool, 'manager' = creator + admins), switch in Manage > This pool; checked by `can_enter_results()` in `_result_guard()`. A walkout tapped by mistake can be undone (`POST /pool/<id>/reveal/<mid>/undo`, only while the fight has no result).
 - **End-of-night moments:** when a pool is finished, the winner(s) get a full-screen crown + belt moment (`#crown-moment`, CSS `.cr-*`) and everyone else a 'screen collapses / Knocked down. Not out.' moment (`#ko-moment`, CSS `.ko-*`). Built from `pool_view` (`crown` / `ko` context, `night_recap()` shared with Wrapped). Plays once per device (localStorage), a tap skips to the end, the winner banner has 'Replay the end of my night'. Designs: claude.ai/artifact/JnMMf6pqGQULpL8wozjWvw.
 - **Estimated odds:** never automatic. In Manage a fight without odds has an 'Estimate odds' button (`POST /pool/<id>/match/<mid>/estimate`, manager only). `estimate_match_odds()` compares how bookmakers priced both fighters in earlier fights (any pool, by name, estimates skipped; the gap is scaled by 0.45, tuned on the hand-made Collision 10 estimates), or their records when there are no earlier odds, adds a 6% margin and rounds to 0.05. With nothing to go on it refuses. The fight gets `odds_source = 'Estimate: ...'` (`Match.odds_estimated`): an 'Odds estimated' chip and ≈ before the odds. Typing odds makes them 'Manual' again, and estimates are never used as input for other estimates.
+- **Second screen:** `/pool/<id>/screen` (`templates/screen.html`, standalone, does not extend `base.html`) is a lean-back scoreboard for an iPad or TV: the fight in the ring with everyone's picks, what each corner winning does to the lead, standings that re-order and count up, the card, a result moment (14 s) and the champion at the end. It only shows what the whole pool may see (picks from the walkout on, never the viewer's own hidden picks). The page draws itself from `/pool/<id>/screen.json` (`screen_payload()`, 3-second cache like `state.json`, polled every 4 s, no reloads) and keeps the display awake (Wake Lock). Members open it from the pool page; 'Send to iPad or TV' shares a link with `?k=<screen_key(pool_id)>` (HMAC of the pool id), which lets `_members_only()` pass for the two screen endpoints only, so the iPad needs no PIN.
 - **Schema changes:** add columns with `_ensure_column()` at the bottom of `app.py` (works on SQLite and PostgreSQL).
 
 ## File Structure
@@ -69,6 +70,7 @@ Built as a server-rendered Flask app — no SPA, no frontend framework, no JavaS
 | `templates/fighters_settings.html` | Global settings: fighter database browser, search, add/edit fighters |
 | `templates/fighter_edit.html` | Add/edit individual fighter |
 | `templates/home.html` | Homepage: create pool |
+| `templates/screen.html` | Second screen for iPad/TV: live scoreboard drawn from `screen.json` |
 | `templates/wrapped.html` | Fight Night Wrapped: recap slides + share poster |
 | `static/` | App icons for Add to Home Screen |
 | `templates/join.html` | Join pool form |
