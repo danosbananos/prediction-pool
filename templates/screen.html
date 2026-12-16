@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#07070A">
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="manifest" href="{{ url_for('manifest') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png', v=2) }}">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Pool screen">
+    <title>{{ pool.name }} · Second screen</title>
+    <link rel="icon" href="{{ url_for('static', filename='favicon.ico', v=2) }}" sizes="any">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        :root {
+            --bg: #07070A; --card: #131318; --card2: #1B1B22; --line: #26262E; --line2: #3A3A44;
+            --text: #F2F0F7; --muted: #A3A0B4; --dim: #6F6C80;
+            --red: #E3263A; --blue: #2B6BFF; --gold: #F5C542; --lime: #C6FF3D; --green: #2ECC71;
+            --impact: 'Anton', 'Impact', sans-serif; --cond: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+            --body: 'Barlow', 'Helvetica Neue', sans-serif;
+        }
+        /* Everything is sized in rem, and the rem follows the screen: one layout from iPad mini to TV. */
+        html { font-size: clamp(10px, min(1.42vw, 2.05vh), 34px); height: 100%; }
+        body {
+            height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--body);
+            -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+            background-image: radial-gradient(ellipse at 15% 0%, rgba(227,38,58,.16) 0%, transparent 50%),
+                              radial-gradient(ellipse at 85% 0%, rgba(43,107,255,.14) 0%, transparent 50%);
+        }
+        .screen {
+            height: 100vh; height: 100dvh; display: grid; gap: .9rem;
+            grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+            padding: calc(.9rem + env(safe-area-inset-top)) calc(1.1rem + env(safe-area-inset-right)) calc(.9rem + env(safe-area-inset-bottom)) calc(1.1rem + env(safe-area-inset-left));
+        }
+
+        /* ---- Top bar ---- */
+        .top { grid-column: 1 / -1; display: flex; align-items: center; gap: 1rem; min-width: 0; }
+        .brand { font-family: var(--impact); font-size: 1.5rem; letter-spacing: .02em; white-space: nowrap; }
+        .brand .r { color: var(--red); } .brand .s { color: var(--gold); display: inline-block; transform: skewX(-8deg); padding: 0 .08em; } .brand .b { color: var(--blue); }
+        .pool-name { font-family: var(--cond); font-weight: 700; font-size: 1.5rem; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+        .pill { font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .1em; font-size: 1rem; padding: .25rem .8rem; border-radius: 99px; border: 1px solid var(--line2); color: var(--muted); white-space: nowrap; display: inline-flex; align-items: center; gap: .45rem; }
+        .pill.live { color: var(--lime); border-color: rgba(198,255,61,.45); background: rgba(198,255,61,.07); }
+        .pill.final { color: var(--gold); border-color: rgba(245,197,66,.5); background: rgba(245,197,66,.08); }
+        .pill.open { color: var(--text); }
+        .pill.open b { color: var(--gold); font-variant-numeric: tabular-nums; }
+        .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--lime); animation: pulse 1.6s infinite; flex: none; }
+        @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+        .clock { font-family: var(--impact); font-size: 1.5rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+        /* ---- Stage: the fight everyone is watching ---- */
+        .stage { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: .7rem; }
+        .kicker { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .9rem; font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .12em; font-size: 1.05rem; color: var(--muted); }
+        .kicker .lead { color: var(--text); display: inline-flex; align-items: center; gap: .5rem; font-size: 1.25rem; }
+        .kicker .lead.live { color: var(--lime); } .kicker .lead.gold { color: var(--gold); }
+        .kicker .x { color: var(--gold); }
+        .duel { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; position: relative; }
+        .corner { position: relative; overflow: hidden; border-radius: 1rem; background: var(--card); border: 1px solid var(--line); min-height: 0; isolation: isolate; transition: filter .6s, opacity .6s; }
+        .corner.a { background: linear-gradient(150deg, rgba(227,38,58,.42), rgba(227,38,58,.05) 55%), var(--card); }
+        .corner.b { background: linear-gradient(210deg, rgba(43,107,255,.42), rgba(43,107,255,.05) 55%), var(--card); }
+        .corner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 8%; z-index: -1; }
+        .corner .ghost { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--impact); font-size: 11rem; color: rgba(255,255,255,.07); z-index: -1; }
+        .corner::after { content: ''; position: absolute; inset: 45% 0 0 0; background: linear-gradient(transparent, rgba(7,7,10,.93) 70%); z-index: -1; }
+        .corner .tag { position: absolute; top: .7rem; font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .14em; font-size: .85rem; padding: .15rem .6rem; border-radius: .3rem; color: #fff; }
+        .corner.a .tag { left: .7rem; background: var(--red); } .corner.b .tag { right: .7rem; background: var(--blue); }
+        .corner .info { position: absolute; left: 0; right: 0; bottom: 0; padding: .8rem 1rem; display: flex; align-items: flex-end; gap: .7rem; }
+        .corner.b .info { flex-direction: row-reverse; text-align: right; }
+        .who { flex: 1; min-width: 0; }
+        .who .first { font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .08em; font-size: 1.15rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .who .last { font-family: var(--impact); text-transform: uppercase; line-height: 1.02; font-size: 3rem; white-space: nowrap; }
+        .who .last.m { font-size: 2.35rem; } .who .last.s { font-size: 1.8rem; }
+        .who .meta { font-size: 1rem; color: var(--muted); margin-top: .15rem; font-variant-numeric: tabular-nums; }
+        .odds { text-align: center; flex: none; background: rgba(7,7,10,.72); border: 1px solid var(--line2); border-radius: .6rem; padding: .25rem .7rem .35rem; }
+        .odds b { display: block; font-family: var(--impact); font-size: 2rem; font-weight: 400; line-height: 1.1; font-variant-numeric: tabular-nums; }
+        .odds small { display: block; font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .1em; font-size: .72rem; color: var(--muted); }
+        .odds.fav { border-color: rgba(245,197,66,.55); } .odds.fav small { color: var(--gold); }
+        .slash { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%) skewX(-10deg); font-family: var(--impact); font-size: 2rem; color: var(--bg); background: var(--gold); padding: .1rem .7rem; border-radius: .3rem; z-index: 2; box-shadow: 0 .3rem 1.4rem rgba(0,0,0,.6); }
+        .corner.won { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold), 0 0 3rem rgba(245,197,66,.25); }
+        .corner.lost { filter: grayscale(1) brightness(.55); }
+        .stamp { position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%) rotate(-7deg); font-family: var(--impact); font-size: 3.4rem; letter-spacing: .06em; text-transform: uppercase; color: var(--gold); border: .22rem solid var(--gold); padding: 0 1rem; border-radius: .5rem; background: rgba(7,7,10,.55); white-space: nowrap; }
+        .fresh .stamp { animation: stamp .55s cubic-bezier(.2, 1.6, .4, 1) .25s both; }
+        @keyframes stamp { from { opacity: 0; transform: translate(-50%, -50%) rotate(-7deg) scale(2.6); } to { opacity: 1; transform: translate(-50%, -50%) rotate(-7deg) scale(1); } }
+
+        /* Picks under the corners */
+        .picks { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; flex: none; }
+        .side { display: flex; flex-direction: column; gap: .4rem; min-width: 0; }
+        .chip { display: flex; align-items: center; gap: .6rem; background: var(--card); border: 1px solid var(--line); border-radius: .7rem; padding: .4rem .7rem; min-width: 0; }
+        .side.a .chip { border-left: .25rem solid var(--red); } .side.b .chip { border-left: .25rem solid var(--blue); }
+        .av { width: 2.1rem; height: 2.1rem; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cond); font-weight: 700; font-size: 1.15rem; color: #fff; flex: none; }
+        .chip .nm { flex: 1; min-width: 0; }
+        .chip .nm b { display: block; font-family: var(--cond); font-weight: 700; font-size: 1.3rem; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .chip .nm small { display: block; font-size: .85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .chip .nm small .bst { color: var(--gold); font-weight: 700; }
+        .chip .pts { text-align: right; font-family: var(--impact); font-size: 1.45rem; line-height: 1.05; font-variant-numeric: tabular-nums; flex: none; }
+        .chip .pts small { display: block; font-family: var(--body); font-size: .72rem; color: var(--muted); }
+        .chip.hit { border-color: rgba(46,204,113,.5); background: rgba(46,204,113,.09); } .chip.hit .pts { color: var(--green); }
+        .chip.miss { opacity: .45; } .chip.miss .pts { color: var(--muted); }
+        .chip.ghostp { opacity: .8; } .chip.ghostp .nm b { color: var(--muted); }
+        .nobody { border: 1px dashed var(--line2); border-radius: .7rem; padding: .55rem .7rem; color: var(--dim); font-size: .95rem; text-align: center; }
+        .iff { font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .08em; font-size: .95rem; color: var(--muted); padding: .1rem .2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .iff b { color: var(--gold); }
+        .reveal .chip { animation: flip .55s cubic-bezier(.2, .9, .3, 1.2) both; }
+        .reveal .chip:nth-child(2) { animation-delay: .25s; } .reveal .chip:nth-child(3) { animation-delay: .5s; } .reveal .chip:nth-child(4) { animation-delay: .75s; } .reveal .chip:nth-child(n+5) { animation-delay: 1s; }
+        @keyframes flip { from { opacity: 0; transform: perspective(40rem) rotateX(80deg) translateY(1rem); } to { opacity: 1; transform: none; } }
+        .sealed { flex: none; border: 1px dashed var(--line2); border-radius: .8rem; padding: .8rem 1rem; display: flex; align-items: center; gap: .9rem; }
+        .sealed svg { width: 1.9rem; height: 1.9rem; flex: none; color: var(--gold); }
+        .sealed b { display: block; font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .08em; font-size: 1.25rem; }
+        .sealed small { display: block; color: var(--muted); font-size: .95rem; }
+        .sealed .big { margin-left: auto; font-family: var(--impact); font-size: 2.3rem; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .swap { animation: swap .5s ease both; }
+        @keyframes swap { from { opacity: 0; transform: translateY(.6rem); } to { opacity: 1; transform: none; } }
+
+        /* The champion */
+        .champ { flex: 1; min-height: 0; border-radius: 1rem; border: 1px solid rgba(245,197,66,.45); background: radial-gradient(ellipse at 50% 30%, rgba(245,197,66,.2), transparent 65%), var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 1.5rem; gap: .5rem; overflow: hidden; }
+        .champ svg { width: 11rem; height: auto; animation: crown 1s cubic-bezier(.2, 1.5, .4, 1) both; }
+        @keyframes crown { from { opacity: 0; transform: translateY(-6rem) rotate(-14deg); } to { opacity: 1; transform: none; } }
+        .champ .k { font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .28em; color: var(--gold); font-size: 1.3rem; }
+        .champ .n { font-family: var(--impact); text-transform: uppercase; font-size: 5.6rem; line-height: 1; overflow-wrap: anywhere; }
+        .champ .n.m { font-size: 4rem; } .champ .n.s { font-size: 2.8rem; }
+        .champ .p { font-family: var(--impact); font-size: 2.2rem; color: var(--gold); font-variant-numeric: tabular-nums; }
+        .champ .p small { font-family: var(--body); font-size: 1.05rem; color: var(--muted); margin-left: .5rem; }
+        .empty { flex: 1; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line2); border-radius: 1rem; color: var(--muted); font-size: 1.3rem; text-align: center; padding: 2rem; }
+
+        /* ---- Right column: standings + the card ---- */
+        .rail { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: .7rem; }
+        .h { font-family: var(--cond); font-weight: 700; text-transform: uppercase; letter-spacing: .16em; font-size: 1rem; color: var(--muted); display: flex; justify-content: space-between; align-items: baseline; }
+        .h span { color: var(--dim); letter-spacing: .08em; }
+        .table { display: flex; flex-direction: column; gap: .4rem; flex: none; }
+        .row { display: flex; align-items: center; gap: .7rem; background: var(--card); border: 1px solid var(--line); border-radius: .8rem; padding: .55rem .8rem; position: relative; will-change: transform; }
+        .row.leader { border-color: rgba(245,197,66,.6); background: linear-gradient(90deg, rgba(245,197,66,.14), transparent 60%), var(--card); }
+        .row.bk { opacity: .7; }
+        .row .rk { font-family: var(--impact); font-size: 1.6rem; width: 1.4rem; text-align: center; color: var(--muted); flex: none; }
+        .row.leader .rk { color: var(--gold); }
+        .row .av { width: 2.5rem; height: 2.5rem; font-size: 1.35rem; }
+        .row .nm { flex: 1; min-width: 0; }
+        .row .nm b { display: block; font-family: var(--cond); font-weight: 700; font-size: 1.55rem; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .row .nm small { display: block; font-size: .88rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .row .nm small .ok { color: var(--green); font-weight: 600; }
+        .row .sc { font-family: var(--impact); font-size: 2.1rem; font-variant-numeric: tabular-nums; flex: none; }
+        .row .up { font-family: var(--impact); font-size: 1.15rem; color: var(--bg); background: var(--green); border-radius: .4rem; padding: .05rem .45rem; flex: none; animation: up 16s ease both; }
+        @keyframes up { 0% { opacity: 0; transform: scale(.3); } 3% { opacity: 1; transform: scale(1.25); } 6% { transform: scale(1); } 92% { opacity: 1; } 100% { opacity: 0; } }
+
+        .card { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: .18rem; -webkit-mask-image: linear-gradient(#000 calc(100% - 1.4rem), transparent); mask-image: linear-gradient(#000 calc(100% - 1.4rem), transparent); padding-bottom: 1rem; }
+        .card::-webkit-scrollbar { display: none; }
+        .cr { display: flex; align-items: center; gap: .6rem; padding: .32rem .6rem; border-radius: .5rem; font-size: 1.02rem; min-width: 0; flex: none; }
+        .cr .t { font-family: var(--cond); font-weight: 700; color: var(--dim); width: 2.9rem; flex: none; font-variant-numeric: tabular-nums; font-size: .95rem; }
+        .cr .ff { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+        .cr .ff i { font-style: normal; color: var(--dim); font-weight: 400; padding: 0 .2rem; }
+        .cr .rs { flex: none; font-family: var(--cond); font-weight: 700; color: var(--muted); font-size: .95rem; font-variant-numeric: tabular-nums; }
+        .cr.done .ff { color: var(--dim); font-weight: 500; } .cr.done .ff .w { color: var(--text); font-weight: 700; }
+        .cr.done .rs { color: var(--gold); }
+        .cr.now { background: rgba(198,255,61,.08); outline: 1px solid rgba(198,255,61,.4); }
+        .cr.now .t { color: var(--lime); } .cr.now .rs { color: var(--lime); }
+        .cr.on { background: var(--card2); }
+
+        /* ---- Small controls, only while someone touches the screen ---- */
+        .tools { position: fixed; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom)); transform: translate(-50%, 1rem); display: flex; gap: .5rem; padding: .5rem; border-radius: 99px; background: rgba(19,19,24,.94); border: 1px solid var(--line2); opacity: 0; pointer-events: none; transition: opacity .3s, transform .3s; z-index: 20; box-shadow: 0 .5rem 2rem rgba(0,0,0,.7); }
+        .tools.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+        .tools a, .tools button { font: 700 max(14px, .95rem) var(--cond); text-transform: uppercase; letter-spacing: .08em; color: var(--text); background: var(--card2); border: 1px solid var(--line2); border-radius: 99px; padding: .55rem 1rem; text-decoration: none; cursor: pointer; white-space: nowrap; }
+        .tools .main { background: var(--gold); color: var(--bg); border-color: var(--gold); }
+        .note { position: fixed; top: calc(.6rem + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); background: var(--card2); border: 1px solid var(--line2); border-radius: 99px; padding: .35rem 1rem; font-size: max(13px, .9rem); color: var(--muted); z-index: 30; display: none; }
+        .note.show { display: block; }
+
+        /* ---- Upright (iPad in portrait, or a phone): one column ---- */
+        @media (orientation: portrait) {
+            html { font-size: clamp(9px, min(2.15vw, 1.5vh), 30px); }
+            .screen { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1.25fr) minmax(0, 1fr); }
+        }
+        @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+    </style>
+</head>
+<body>
+<div class="screen">
+    <header class="top">
+        <div class="brand"><span class="r">P</span><span class="s">/</span><span class="b">P</span></div>
+        <div class="pool-name" id="pool-name"></div>
+        <div id="status"></div>
+        <div class="clock" id="clock"></div>
+    </header>
+    <section class="stage" id="stage"></section>
+    <aside class="rail">
+        <div class="h"><b>Standings</b><span id="progress"></span></div>
+        <div class="table" id="table"></div>
+        <div class="h"><b>Fight card</b><span id="card-note"></span></div>
+        <div class="card" id="card"></div>
+    </aside>
+</div>
+
+<div class="tools" id="tools">
+    {% if member %}<a href="{{ url_for('pool_view', pool_id=pool.id) }}">&larr; Pool</a>{% endif %}
+    <button type="button" class="main" id="send">Send to iPad or TV</button>
+    <button type="button" id="full" hidden>Full screen</button>
+</div>
+<div class="note" id="note"></div>
+
+<script>
+(function () {
+    var D = {{ payload|tojson }};
+    var DATA_URL = {{ data_url|tojson }};
+    var SHARE_URL = {{ share_url|tojson }};
+    var SHOW_RESULT_MS = 14000, ROTATE_MS = 9000, POLL_MS = 4000;
+
+    var $ = function (id) { return document.getElementById(id); };
+    var showcase = null;     // {id, until}: a result that just came in owns the stage for a moment
+    var revealId = null;     // fight whose picks were just unlocked: the chips flip in
+    var ups = {};            // key -> {v, until}: points just scored, shown next to the score
+    var rot = 0;             // which fight the stage shows while picks are still open
+    var stageKey = '';
+    var skew = Date.parse(D.server_now) - Date.now();   // this device's clock versus the server
+
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+    function f1(n) { return (Math.round(n * 10) / 10).toFixed(1); }
+    function odds(n) { return n ? Number(n).toFixed(2) : '–'; }
+    function fight(id) { for (var i = 0; i < D.fights.length; i++) if (D.fights[i].id === id) return D.fights[i]; return null; }
+    function placeholder(name) { return /\b(winner|loser|tbd|tba)\b/i.test(name); }
+    function surname(name) { if (placeholder(name)) return name; var p = name.trim().split(/\s+/); return p.length > 1 ? p.slice(1).join(' ') : name; }
+    function firstname(name) { if (placeholder(name)) return ''; var p = name.trim().split(/\s+/); return p.length > 1 ? p[0] : ''; }
+    function shortname(name) { if (placeholder(name)) return name; var p = name.trim().split(/\s+/); return p[p.length - 1]; }
+    function names(list) { return list.length < 2 ? (list[0] || '') : list.slice(0, -1).join(', ') + ' & ' + list[list.length - 1]; }
+    function sizeClass(text, mid, small) { return text.length > small ? ' s' : (text.length > mid ? ' m' : ''); }
+
+    function countdown() {
+        if (!D.lock_iso) return '';
+        var s = Math.max(0, Math.round((Date.parse(D.lock_iso) - Date.now() - skew) / 1000));
+        var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+        var two = function (n) { return (n < 10 ? '0' : '') + n; };
+        if (d > 1) return d + ' days';
+        return (d * 24 + h) + ':' + two(m) + ':' + two(x);
+    }
+
+    // ---- Top bar ----
+    function drawTop() {
+        $('pool-name').textContent = D.name;
+        var s = '';
+        if (D.status === 'open') s = '<span class="pill open">Picks open' + (D.lock_iso ? ' · locks in <b data-cd></b>' : '') + '</span>';
+        else if (D.status === 'locked') s = '<span class="pill live"><span class="dot"></span>Live</span>';
+        else s = '<span class="pill final">Final</span>';
+        $('status').innerHTML = s;
+        $('progress').textContent = D.status === 'open' ? D.players + (D.players === 1 ? ' player' : ' players') : D.done + ' of ' + D.total + ' fights done';
+        $('card-note').textContent = D.total + (D.total === 1 ? ' fight' : ' fights');
+        tick();
+    }
+    function tick() {
+        var now = new Date();
+        $('clock').textContent = (now.getHours() < 10 ? '0' : '') + now.getHours() + ':' + (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
+        var cd = countdown(), els = document.querySelectorAll('[data-cd]');
+        for (var i = 0; i < els.length; i++) els[i].textContent = cd;
+    }
+
+    // ---- Stage ----
+    function stagePlan() {
+        if (showcase && Date.now() < showcase.until && fight(showcase.id) && fight(showcase.id).result) return {f: fight(showcase.id), mode: 'result', fresh: true};
+        if (D.status === 'finished' && D.champions.length) return {mode: 'champion'};
+        if (!D.fights.length) return {mode: 'empty'};
+        if (D.status === 'open') return {f: D.fights[(D.fights.length - 1 + rot) % D.fights.length], mode: 'open'};
+        var now = fight(D.now_id);
+        if (now) return {f: now, mode: now.visible ? 'ring' : 'next'};
+        return {f: fight(D.last_id) || D.fights[D.fights.length - 1], mode: 'result'};
+    }
+
+    function cornerHtml(f, side, mode) {
+        var name = f[side], img = f['img_' + side], o = f['odds_' + side], rec = f['rec_' + side], flag = f['flag_' + side];
+        var cls = 'corner ' + side;
+        if (mode === 'result' && (f.result === 'a' || f.result === 'b')) cls += f.result === side ? ' won' : ' lost';
+        var last = surname(name);
+        var h = '<div class="' + cls + '">';
+        h += img ? '<img src="' + esc(img) + '" alt="" onerror="this.remove()">' : '<div class="ghost">' + esc(shortname(name).slice(0, 1)) + '</div>';
+        h += '<span class="tag">' + (side === 'a' ? 'Red corner' : 'Blue corner') + '</span>';
+        if (mode === 'result' && f.result === side) h += '<div class="stamp">Winner</div>';
+        h += '<div class="info"><div class="who"><div class="first">' + esc(firstname(name)) + '</div><div class="last' + sizeClass(last, 9, 14) + '">' + esc(last) + '</div>';
+        if (flag || rec) h += '<div class="meta">' + esc(flag) + (flag && rec ? ' ' : '') + esc(rec) + '</div>';
+        h += '</div>';
+        if (o) h += '<div class="odds' + (f.fav === side ? ' fav' : '') + '"><b>' + (f.est ? '≈' : '') + odds(o) + '</b><small>' + (f.fav === side ? 'Favourite' : 'Odds') + '</small></div>';
+        return h + '</div></div>';
+    }
+
+    function chipHtml(p, f) {
+        var done = !!f.result, cls = 'chip' + (p.key === 'bookies' ? ' ghostp' : '');
+        var sub = [];
+        if (p.call) sub.push(esc(p.call));
+        if (p.boost) sub.push('<span class="bst">Boost ×2</span>');
+        if (p.key === 'bookies' && !p.call) sub.push('always the favourite');
+        var pts;
+        if (done) {
+            cls += p.got > 0 ? ' hit' : ' miss';
+            pts = p.got > 0 ? '+' + f1(p.got) : '0';
+        } else {
+            pts = '+' + f1(p.base) + (p.max > p.base ? '<small>up to ' + f1(p.max) + '</small>' : '');
+        }
+        return '<div class="' + cls + '"><span class="av" style="background:' + esc(p.color) + '">' + esc(p.initial) + '</span>' +
+            '<span class="nm"><b>' + esc(p.name) + '</b>' + (sub.length ? '<small>' + sub.join(' · ') + '</small>' : '') + '</span>' +
+            '<span class="pts">' + pts + '</span></div>';
+    }
+
+    function sideHtml(f, side) {
+        var list = f.picks[side], h = '<div class="side ' + side + (revealId === f.id ? ' reveal' : '') + '">';
+        if (!list.length) h += '<div class="nobody">Nobody picked ' + esc(surname(f[side])) + '</div>';
+        for (var i = 0; i < list.length; i++) h += chipHtml(list[i], f);
+        if (f['if'] && f['if'][side] && f['if'][side].length)
+            h += '<div class="iff">If ' + esc(surname(f[side])) + ' wins: <b>' + esc(names(f['if'][side])) + '</b> ' + (f['if'][side].length > 1 ? 'lead' : 'leads') + '</div>';
+        return h + '</div>';
+    }
+
+    var LOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10.5" rx="2.2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>';
+    var CROWN_SVG = '<svg viewBox="0 0 120 84" aria-hidden="true"><path d="M16 60 L6 16 L36 40 L60 6 L84 40 L114 16 L104 60 Z" fill="#F5C542" stroke="#9C7414" stroke-width="2.5" stroke-linejoin="round"/><rect x="14" y="60" width="92" height="16" rx="3" fill="#E0AE2C" stroke="#9C7414" stroke-width="2.5"/><circle cx="60" cy="7" r="6" fill="#E3263A"/><circle cx="6" cy="16" r="5" fill="#2B6BFF"/><circle cx="114" cy="16" r="5" fill="#2B6BFF"/><circle cx="38" cy="68" r="4" fill="#E3263A"/><circle cx="60" cy="68" r="4" fill="#2B6BFF"/><circle cx="82" cy="68" r="4" fill="#E3263A"/></svg>';
+
+    function kickerHtml(f, mode) {
+        var lead;
+        if (mode === 'ring') lead = '<span class="lead live"><span class="dot"></span>In the ring</span>';
+        else if (mode === 'next') lead = '<span class="lead">Up next' + (f.time ? ' · ' + esc(f.time) : '') + '</span>';
+        else if (mode === 'result') lead = '<span class="lead gold">' + (f.result === 'draw' ? 'Draw' : 'Result' + (f.result_text ? ' · ' + esc(f.result_text) : '')) + '</span>';
+        else lead = '<span class="lead">' + (f.n === D.total ? 'Main event' : 'On the card') + (f.time ? ' · ' + esc(f.time) : '') + '</span>';
+        var h = '<div class="kicker">' + lead + '<span>Fight ' + f.n + ' of ' + D.total + '</span>';
+        if (f.label) h += '<span>' + esc(f.label) + '</span>';
+        h += '<span>' + f.rounds + ' rounds</span>';
+        if (f.mult > 1) h += '<span class="x">×' + f.mult + ' points</span>';
+        return h + '</div>';
+    }
+
+    function sealedHtml(f, mode) {
+        var title, sub, big = '';
+        if (mode === 'open') {
+            title = 'Picks are open';
+            sub = 'Everyone picks on their own phone. Picks stay sealed until each walkout.';
+            if (D.lock_iso) big = '<span class="big" data-cd></span>';
+        } else {
+            title = 'Picks sealed until the walkout';
+            sub = f.late ? 'Added tonight: picks for this fight are still open. ' : '';
+            sub += f.n_picks + ' of ' + D.players + (D.players === 1 ? ' player has' : ' players have') + ' picked';
+        }
+        return '<div class="sealed">' + LOCK_SVG + '<div><b>' + title + '</b><small>' + sub + '</small></div>' + big + '</div>';
+    }
+
+    function drawStage(force) {
+        var plan = stagePlan();
+        var key = plan.mode + ':' + (plan.f ? plan.f.id : '') + ':' + D.version;
+        if (!force && key === stageKey) return;
+        var changedFight = key.split(':').slice(0, 2).join(':') !== stageKey.split(':').slice(0, 2).join(':');
+        stageKey = key;
+        var el = $('stage'), h = '';
+        if (plan.mode === 'empty') {
+            h = '<div class="empty">No fights on the card yet.<br>They show up here as soon as they are added.</div>';
+        } else if (plan.mode === 'champion') {
+            var title = names(D.champions), top = null;
+            for (var i = 0; i < D.standings.length; i++) if (!D.standings[i].bookies && D.standings[i].rank === 1) { top = D.standings[i]; break; }
+            h = '<div class="kicker"><span class="lead gold">Final result</span><span>' + D.total + ' fights</span></div>' +
+                '<div class="champ">' + CROWN_SVG + '<div class="k">Prediction Pool Champion' + (D.champions.length > 1 ? 's' : '') + '</div>' +
+                '<div class="n' + sizeClass(title, 10, 18) + '">' + esc(title) + '</div>' +
+                (top ? '<div class="p">' + f1(top.score) + ' points<small>' + top.right + ' of ' + D.total + ' fights right</small></div>' : '') + '</div>';
+        } else {
+            var f = plan.f, mode = plan.mode;
+            h = kickerHtml(f, mode) + '<div class="duel' + (plan.fresh ? ' fresh' : '') + '">' + cornerHtml(f, 'a', mode) + cornerHtml(f, 'b', mode);
+            if (mode === 'result' && f.result === 'draw') h += '<div class="stamp">Draw</div>';
+            else if (mode !== 'result') h += '<div class="slash">VS</div>';
+            h += '</div>';
+            if (f.visible) h += '<div class="picks">' + sideHtml(f, 'a') + sideHtml(f, 'b') + '</div>';
+            else h += sealedHtml(f, mode);
+        }
+        el.innerHTML = h;
+        fitNames();
+        if (changedFight) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
+        tick();
+    }
+
+    // Long surnames shrink until they fit their corner
+    function fitNames() {
+        var els = document.querySelectorAll('.who .last');
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i], n = 0;
+            el.style.fontSize = '';
+            var size = parseFloat(getComputedStyle(el).fontSize);
+            while (el.scrollWidth > el.clientWidth + 1 && n++ < 14) { size *= 0.93; el.style.fontSize = size + 'px'; }
+        }
+    }
+
+    // ---- Standings: rows slide to their new place, scores count up ----
+    var shown = {};   // key -> score on screen
+    function drawTable() {
+        var box = $('table'), before = {}, i, rows = box.children;
+        for (i = 0; i < rows.length; i++) before[rows[i].getAttribute('data-key')] = rows[i].getBoundingClientRect().top;
+        var h = '', now = Date.now(), anyScore = D.standings.some(function (r) { return r.score > 0; });
+        D.standings.forEach(function (r) {
+            var sub;
+            if (r.bookies) sub = 'Always picks the favourite';
+            else if (D.status === 'open') sub = r.saved ? '<span class="ok">Picks saved</span>' : r.picked + ' of ' + D.total + ' picked';
+            else sub = r.right + ' of ' + D.done + ' right' + (r.boost ? ' · ' + esc(r.boost) : '');
+            var up = ups[r.key] && ups[r.key].until > now ? '<span class="up">+' + f1(ups[r.key].v) + '</span>' : '';
+            h += '<div class="row' + (r.bookies ? ' bk' : '') + (!r.bookies && r.rank === 1 && anyScore ? ' leader' : '') + '" data-key="' + esc(r.key) + '">' +
+                '<span class="rk">' + (r.bookies ? '' : (anyScore ? r.rank : '–')) + '</span>' +
+                '<span class="av" style="background:' + esc(r.color) + '">' + esc(r.initial) + '</span>' +
+                '<span class="nm"><b>' + esc(r.name) + '</b><small>' + sub + '</small></span>' + up +
+                '<span class="sc" data-score="' + r.score + '">' + f1(shown[r.key] == null ? r.score : shown[r.key]) + '</span></div>';
+        });
+        box.innerHTML = h;
+        rows = box.children;
+        for (i = 0; i < rows.length; i++) {
+            var row = rows[i], k = row.getAttribute('data-key'), was = before[k];
+            if (was != null) {
+                var dy = was - row.getBoundingClientRect().top;
+                if (Math.abs(dy) > 1 && row.animate) row.animate([{transform: 'translateY(' + dy + 'px)'}, {transform: 'none'}], {duration: 900, easing: 'cubic-bezier(.2,.8,.2,1)'});
+            }
+            countUp(row.querySelector('.sc'), k);
+        }
+    }
+    function countUp(el, key) {
+        var to = parseFloat(el.getAttribute('data-score')), from = shown[key] == null ? to : shown[key];
+        shown[key] = to;
+        if (from === to) { el.textContent = f1(to); return; }
+        var t0 = performance.now();
+        (function step(t) {
+            if (!el.isConnected) return;
+            var p = Math.min(1, (t - t0) / 1100), e = 1 - Math.pow(1 - p, 3);
+            el.textContent = f1(from + (to - from) * e);
+            if (p < 1) requestAnimationFrame(step);
+        })(t0);
+    }
+
+    // ---- The card ----
+    function drawCard() {
+        var plan = stagePlan(), h = '';
+        D.fights.forEach(function (f) {
+            var cls = 'cr', rs;
+            var a = esc(surname(f.a)), b = esc(surname(f.b));
+            if (f.result) {
+                cls += ' done';
+                if (f.result === 'a') a = '<span class="w">' + a + '</span>'; else if (f.result === 'b') b = '<span class="w">' + b + '</span>';
+                rs = f.result === 'draw' ? 'Draw' : (f.result_text ? esc(f.result_text.replace('KO/TKO', 'KO')) : 'Won');
+            } else if (D.status !== 'open' && f.id === D.now_id) {
+                cls += ' now'; rs = f.visible ? 'In the ring' : 'Up next';
+            } else {
+                rs = f.odds_a && f.odds_b ? (f.est ? '≈' : '') + odds(f.odds_a) + ' / ' + odds(f.odds_b) : '';
+            }
+            if (plan.f && plan.f.id === f.id && cls === 'cr') cls += ' on';
+            h += '<div class="' + cls + '" data-id="' + f.id + '"><span class="t">' + (f.time ? esc(f.time) : '#' + f.n) + '</span><span class="ff">' + a + '<i>v</i>' + b + '</span><span class="rs">' + rs + '</span></div>';
+        });
+        var box = $('card');
+        box.innerHTML = h;
+        var focus = box.querySelector('.now') || box.querySelector('.on');
+        if (focus) box.scrollTop = Math.max(0, focus.offsetTop - box.offsetTop - box.clientHeight / 2 + focus.offsetHeight);
+    }
+
+    function drawAll(force) { drawTop(); drawStage(force); drawTable(); drawCard(); }
+
+    // ---- New data ----
+    function apply(next) {
+        if (next.version === D.version) return;
+        var old = D, now = Date.now(), prevFight = {}, prevScore = {};
+        old.fights.forEach(function (f) { prevFight[f.id] = f; });
+        old.standings.forEach(function (r) { prevScore[r.key] = r.score; });
+        revealId = null;
+        next.fights.forEach(function (f) {
+            var was = prevFight[f.id];
+            if (!was) return;
+            if (!was.result && f.result) {
+                showcase = {id: f.id, until: now + SHOW_RESULT_MS};
+                setTimeout(function () { drawStage(); drawCard(); }, SHOW_RESULT_MS + 50);
+            }
+            if (!was.visible && f.visible && !f.result) revealId = f.id;
+        });
+        next.standings.forEach(function (r) {
+            var was = prevScore[r.key];
+            if (was != null && r.score > was + 0.04) ups[r.key] = {v: r.score - was, until: now + 15000};
+        });
+        skew = Date.parse(next.server_now) - Date.now();
+        D = next;
+        drawAll(true);
+    }
+
+    var fails = 0, gone = false;
+    function poll() {
+        if (gone || document.hidden) return;
+        fetch(DATA_URL, {cache: 'no-store', credentials: 'same-origin'}).then(function (r) {
+            if (r.status === 403 || r.status === 404) {
+                gone = true;
+                note(r.status === 404 ? 'This pool no longer exists.' : 'This screen is no longer signed in. Open it again from the pool.');
+                return null;
+            }
+            if (!r.ok) throw new Error('http ' + r.status);
+            return r.json();
+        }).then(function (j) {
+            if (!j) return;
+            fails = 0; note('');
+            apply(j);
+        }).catch(function () {
+            if (++fails >= 3) note('No connection. Trying again…');
+        });
+    }
+    function note(text) { var n = $('note'); n.textContent = text; n.classList.toggle('show', !!text); }
+
+    // ---- Keep the screen awake, controls on touch ----
+    var wake = null;
+    function stayAwake() {
+        if (!('wakeLock' in navigator) || document.hidden) return;
+        navigator.wakeLock.request('screen').then(function (w) { wake = w; }).catch(function () {});
+    }
+    var hideTimer = null;
+    function showTools() {
+        $('tools').classList.add('show');
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(function () { $('tools').classList.remove('show'); }, 5000);
+        if (!wake || wake.released) stayAwake();
+    }
+    document.addEventListener('pointerdown', function (e) { if (!e.target.closest('.tools')) showTools(); });
+    document.addEventListener('mousemove', showTools);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { stayAwake(); poll(); } });
+
+    $('send').addEventListener('click', function () {
+        var btn = this, done = function (text) { btn.textContent = text; setTimeout(function () { btn.textContent = 'Send to iPad or TV'; }, 2500); };
+        if (navigator.share) {
+            navigator.share({title: D.name + ' · second screen', url: SHARE_URL}).catch(function () {});
+        } else if (navigator.clipboard) {
+            navigator.clipboard.writeText(SHARE_URL).then(function () { done('Link copied'); }, function () { window.prompt('Copy this link', SHARE_URL); });
+        } else {
+            window.prompt('Copy this link', SHARE_URL);
+        }
+        showTools();
+    });
+    var root = document.documentElement, fs = root.requestFullscreen || root.webkitRequestFullscreen;
+    var standalone = window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    if (fs && !standalone) {
+        $('full').hidden = false;
+        $('full').addEventListener('click', function () {
+            if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+            else { try { var p = fs.call(root); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+        });
+    }
+
+    drawAll(true);
+    stayAwake();
+    showTools();
+    setInterval(tick, 1000);
+    setInterval(poll, POLL_MS);
+    // While picks are open the stage walks through the card, main event first
+    setInterval(function () { if (D.status === 'open' && D.fights.length > 1 && !document.hidden) { rot++; drawStage(); drawCard(); } }, ROTATE_MS);
+    window.addEventListener('resize', function () { fitNames(); drawCard(); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitNames);
+})();
+</script>
+</body>
+</html>
